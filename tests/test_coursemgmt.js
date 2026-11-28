@@ -14,6 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 const { JSDOM, VirtualConsole } = require('jsdom');
+const requests = require('./idb-request-fixture');
 
 function installIDB(win) {
   const m = new Map();
@@ -26,7 +27,8 @@ function installIDB(win) {
         objectStoreNames: { contains: () => true }, createObjectStore() { return {} },
         transaction() {
           const os = {
-            put: o => { s.set(o.id, o); return {} }, getAll: () => ({ result: [...s.values()] }),
+            put: o => { s.set(o.id, o); return {} }, getAll: () => requests.getAll(s),
+            add: o => requests.add(s, o),
             delete: id => { s.delete(id); return {} }, clear: () => { s.clear(); return {} }
           };
           const t = { objectStore: () => os };

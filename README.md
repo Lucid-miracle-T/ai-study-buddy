@@ -247,6 +247,14 @@ node tests/test_site_config_regressions.js # 保留同名教材和关联记录�
 node tests/test_sample.js        # 两册示例、首访加载、显式开启与手动加入
 ```
 
+手动教材导入的原生 IndexedDB 回归测试使用 Chromium。测试只读取本地页面，并模拟选文件和失败请求。
+
+```bash
+npm install jsdom fake-indexeddb playwright-core --no-save --no-package-lock
+npx playwright-core install chromium-headless-shell
+node tests/browser_manual_import.cjs
+```
+
 涉及**布局和滚动**的问题，jsdom 测不了（它没有布局引擎，`scrollTop` / `scrollHeight` 恒为 0）。
 这类问题用真浏览器实测，`scripts/probe_scroll.mjs` 就是为此写的：
 

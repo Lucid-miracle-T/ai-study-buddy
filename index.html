@@ -1734,32 +1734,39 @@ const IDB=(function(){
       setTimeout(function(){no(new Error('本地教材库打开超时'))},6000);
     }catch(e){no(e)}
   });return dbp;}
-  function tx(m,fn){return op().then(function(d){return new Promise(function(res,rej){
-    let done=false;function ok(v){if(!done){done=true;res(v)}}function no(e){if(!done){done=true;rej(e)}}
-    try{
-      const t=d.transaction('ch',m);const rq=fn(t.objectStore('ch'));
-      t.oncomplete=function(){ok(rq&&rq.result)};t.onerror=function(){no(t.error)};t.onabort=function(){no(t.error)};
-    }catch(e){no(e)}
+  function tx(mode,run){return op().then(function(db){return new Promise(function(resolve,reject){
+    const transaction=db.transaction('ch',mode);
+    let request,cause;
+    function abort(error){
+      cause=error;
+      try{transaction.abort()}catch(e){reject(error??e)}
+    }
+    transaction.oncomplete=function(){resolve(request?.result)};
+    transaction.onabort=function(){
+      reject(cause??transaction.error??new Error('本地教材库事务已中止'));
+    };
+    try{request=run(transaction.objectStore('ch'),abort)}catch(e){abort(e)}
   });});}
   function addMissingFiles(files){
     /* 同一对象仓库的读写事务串行执行，另一个标签页也无法插进检查与写入之间。 */
-    return tx('readwrite',function(s){
+    return tx('readwrite',function(s,abort){
       const added=[];
       const existing=s.getAll();
       existing.onsuccess=function(){
-        const names=new Set(existing.result.map(c=>c.file));
-        const ids=new Set(existing.result.map(c=>c.id));
-        for(const {file,chapters} of files){
-          if(names.has(file)||chapters.some(c=>ids.has(c.id)))continue;
-          for(const c of chapters){s.add(c);ids.add(c.id)}
-          names.add(file);added.push(file);
-        }
+        try{
+          const names=new Set(existing.result.map(c=>c.file));
+          const ids=new Set(existing.result.map(c=>c.id));
+          for(const {file,chapters} of files){
+            if(names.has(file)||chapters.some(c=>ids.has(c.id)))continue;
+            for(const c of chapters){s.add(c);ids.add(c.id)}
+            names.add(file);added.push(file);
+          }
+        }catch(e){abort(e)}
       };
       return {result:added};
     });
   }
-  return {put:function(o){return tx('readwrite',function(s){return s.put(o)})},
-          addMissingFiles:addMissingFiles,
+  return {addMissingFiles:addMissingFiles,
           all:function(){return tx('readonly',function(s){return s.getAll()})},
           del:function(id){return tx('readwrite',function(s){return s.delete(id)})},
           clear:function(){return tx('readwrite',function(s){return s.clear()})}};
@@ -3129,11 +3136,15 @@ function parseFile(file,src){
   return out.filter(function(c){return c.txt.length>0});
 }
 async function addFile(file,src){
-  const got=parseFile(file,src);
-  for(const c of await IDB.all()){if(c.file===file)await IDB.del(c.id)}
-  for(const c of got)await IDB.put(c);
-  await finishBookImport([file]);
-  toast('已载入 '+file+' · '+got.length+' 节');
+  const chapters=parseFile(file,src);
+  if(!chapters.some(c=>c.txt.replace(/<!--[\s\S]*?-->/g,'').trim())){
+    throw new Error('没有可导入的章节正文，请检查标题和正文。');
+  }
+  const added=await IDB.addMissingFiles([{file,chapters}]);
+  if(!added.length)return false;
+  await finishBookImport(added);
+  toast('已载入 '+file+' · '+chapters.length+' 节');
+  return true;
 }
 async function finishBookImport(files){
   CH=await IDB.all();CH.sort(function(a,b){return natCmp(a.id,b.id)});
@@ -5648,17 +5659,30 @@ $('vdel').onclick=async function(){
 };
 $('vanalyze').onclick=function(){vAnalyze()};
 $('file').onchange=async function(e){
-  for(const f of e.target.files){
+  const input=e.target,files=Array.from(input.files||[]);
+  input.value='';
+  const seen=new Set(),duplicates=new Set();
+  for(const file of files){
+    if(seen.has(file.name))duplicates.add(file.name);
+    seen.add(file.name);
+  }
+  if(duplicates.size)alert('这批文件有重名，已跳过 '+[...duplicates].join('、')+'。请重命名文件后重新导入。');
+  for(const f of files){
+    if(duplicates.has(f.name))continue;
     const nm=f.name.toLowerCase();
     try{
-      if(nm.endsWith('.pdf')){toast('正在解析 PDF…');await addFile(f.name,await pdfText(await f.arrayBuffer()))}
-      else if(nm.endsWith('.epub')){toast('正在解析 EPUB…');await addFile(f.name,await epubText(await f.arrayBuffer()))}
-      else await addFile(f.name,await f.text());
+      let text;
+      if(nm.endsWith('.pdf')){toast('正在解析 PDF…');text=await pdfText(await f.arrayBuffer())}
+      else if(nm.endsWith('.epub')){toast('正在解析 EPUB…');text=await epubText(await f.arrayBuffer())}
+      else text=await f.text();
+      if(!await addFile(f.name,text)){
+        alert('已跳过（'+f.name+'）：存在同名教材或章节 ID 冲突。原教材已保留，请重命名文件后重新导入。');
+        continue;
+      }
       if(!switchCourse(f.name))updateCourses();
       toast('已载入 '+f.name);
-    }catch(err){alert('解析失败（'+f.name+'）：'+String(err.message||err))}
+    }catch(err){alert('导入失败（'+f.name+'）：'+String(err?.message??err??'未知错误'))}
   }
-  e.target.value='';
 };
 $('reload').onclick=function(){autoLoad(this)};
 /* 免费讲义：点「载入」放进本地教材库，点「下载」拿一份 md 走人。

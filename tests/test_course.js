@@ -1,6 +1,7 @@
 /* 课程隔离专项测试：验证「每本教材一个独立对话框 + 独立进度/勾选」 */
 const fs = require('fs');
 const { JSDOM, VirtualConsole } = require('jsdom');
+const requests = require('./idb-request-fixture');
 
 const html = fs.readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8')
   .replace(/<script src="https:\/\/[^"]+"><\/script>/g, '');
@@ -21,7 +22,8 @@ function installIDB(win) {
         transaction() {
           const os = {
             put: o => { store.set(o.id, o); return {} },
-            getAll() { return { result: [...store.values()] } },
+            getAll: () => requests.getAll(store),
+            add: o => requests.add(store, o),
             delete: id => { store.delete(id); return {} },
             clear() { store.clear(); return {} }
           };
