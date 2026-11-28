@@ -1741,7 +1741,25 @@ const IDB=(function(){
       t.oncomplete=function(){ok(rq&&rq.result)};t.onerror=function(){no(t.error)};t.onabort=function(){no(t.error)};
     }catch(e){no(e)}
   });});}
+  function addMissingFiles(files){
+    /* 同一对象仓库的读写事务串行执行，另一个标签页也无法插进检查与写入之间。 */
+    return tx('readwrite',function(s){
+      const added=[];
+      const existing=s.getAll();
+      existing.onsuccess=function(){
+        const names=new Set(existing.result.map(c=>c.file));
+        const ids=new Set(existing.result.map(c=>c.id));
+        for(const {file,chapters} of files){
+          if(names.has(file)||chapters.some(c=>ids.has(c.id)))continue;
+          for(const c of chapters){s.add(c);ids.add(c.id)}
+          names.add(file);added.push(file);
+        }
+      };
+      return {result:added};
+    });
+  }
   return {put:function(o){return tx('readwrite',function(s){return s.put(o)})},
+          addMissingFiles:addMissingFiles,
           all:function(){return tx('readonly',function(s){return s.getAll()})},
           del:function(id){return tx('readwrite',function(s){return s.delete(id)})},
           clear:function(){return tx('readwrite',function(s){return s.clear()})}};
@@ -2001,7 +2019,7 @@ function packOf(f){
   /* 老精简版允许把线代、C 语言的分册当作独立课。保住已使用的文件课程键，
      这样新配置不会把原来的节、勾选和对话藏到另一本书里。 */
   if(p&&(p.key===LOCAL_KEY2||p.key===LOCAL_KEY3)
-      &&(COURSE===f||LS.g('sess.'+f,null))&&!LS.g('sess.'+p.key,null))return null;
+      &&(COURSE===f||LS.g('sess.'+f,null)))return null;
   return p||null;
 }
 function packByKey(k){for(const p of allPacks())if(p.key===k)return p;return null}
@@ -2288,6 +2306,7 @@ function migratePack(key,files){
   if(LS.g('msgs.'+key,null)!==null)return;   /* 已迁移过就不再动 */
   let Ms=[],Pr={},Cx=[];
   files.forEach(function(f){
+    if(packOf(f)?.key!==key)return;
     Ms=Ms.concat(LS.g('msgs.'+f,[])||[]);
     const p=LS.g('prog.'+f,null)||{};Object.keys(p).forEach(function(k){Pr[k]=p[k]});
     Cx=Cx.concat(LS.g('ctx.'+f,[])||[]);
@@ -3113,12 +3132,20 @@ async function addFile(file,src){
   const got=parseFile(file,src);
   for(const c of await IDB.all()){if(c.file===file)await IDB.del(c.id)}
   for(const c of got)await IDB.put(c);
+  await finishBookImport([file]);
+  toast('已载入 '+file+' · '+got.length+' 节');
+}
+async function finishBookImport(files){
   CH=await IDB.all();CH.sort(function(a,b){return natCmp(a.id,b.id)});
-  renderBook();toast('已载入 '+file+' · '+got.length+' 节');
+  renderBook();
+  if(!files.length)return;
   LS.s('hasbook',1);
-  const pk=packOf(file);
-  if(pk){migratePack(pk.key,pk.files)}
-  if(COURSE==='__free'){COURSE=pk?pk.key:file;LS.s('course',COURSE);loadCourseData();MS=LS.g(msKey(),[])||[];updateCourses()}
+  for(const p of new Set(files.map(packOf)))if(p)migratePack(p.key,p.files);
+  if(COURSE==='__free'){
+    const first=files[0];
+    COURSE=packOf(first)?.key||first;
+    LS.s('course',COURSE);loadCourseData();MS=LS.g(msKey(),[])||[];updateCourses();
+  }
 }
 /* ---------- 课程管理（设置页）----------
    「课程」是从教材推出来的，所以「删课程」实质是删那门课的教材正文。
@@ -3201,7 +3228,8 @@ async function dropCourse(g){
   renderBook();renderCards&&renderCards();
   toast('已移出书架「'+cname(g.k)+'」');
 }
-/* 先把一整包正文读好，再逐册走既有入库流程，避免缺章时留下半本书。 */
+/* 先读好整包，再在同一个事务中检查并加入缺少的分册。
+   同名分册可能是用户自己的版本，保留正文、章节 ID 和原课程归属。 */
 async function autoLoad(btn,pk){
   const packs=pk?[pk]:allPacks().filter(p=>publishedBooks.has(p.key));
   if(!packs.length||packs.some(p=>!publishedBooks.has(p.key))){
@@ -3209,7 +3237,7 @@ async function autoLoad(btn,pk){
   }
   const label=btn?.textContent;
   if(btn){btn.disabled=true;btn.textContent='载入中…'}
-  let n=0,last=null;
+  let n=0,kept=0,last=null;
   try{
     for(const p of packs){
       let texts;
@@ -3223,15 +3251,18 @@ async function autoLoad(btn,pk){
         applyLite();resourceNotice();renderStore();continue;
       }
       try{
-        for(let i=0;i<files.length;i++)await addFile(files[i],texts[i]);
-        n+=files.length;last=p;
+        const added=await IDB.addMissingFiles(files.map((file,i)=>({file,chapters:parseFile(file,texts[i])})));
+        await finishBookImport(added);
+        n+=added.length;kept+=files.length-added.length;
+        if(added.length)last=p;
       }catch(e){DBERR=e;storeWarn(e,'教材库');toast('本地教材库无法保存，请检查存储空间');break}
     }
     if(n){
       renderBook();
-      toast(pk?.sample?'已载入 '+n+' 册自制免费讲义，进「教材」勾一节就能开课':'已载入 '+n+' 个分册');
-      if(btn&&last)switchCourse(last.key);
-    }else if(!DBERR)toast('没有取到完整的教材包，请查看资源提示');
+      if(btn&&last)switchShelfCourse(last);
+      toast(kept?'已加入 '+n+' 个缺少的分册，已保留同名本地正文'
+        :pk?.sample?'已载入 '+n+' 册自制免费讲义，进「教材」勾一节就能开课':'已载入 '+n+' 个分册');
+    }else if(!DBERR)toast(kept?'书架已有这些分册，已保留本地正文':'没有取到完整的教材包，请查看资源提示');
     return n;
   }finally{if(btn){btn.disabled=false;btn.textContent=label}}
 }
@@ -3390,24 +3421,33 @@ function renderStore(){
     btn.onclick=function(){storeAdd(btn)};
   });
   box.querySelectorAll('.stgob').forEach(function(btn){
-    btn.onclick=function(){switchCourse(btn.dataset.k);goView('book')};
+    btn.onclick=function(){switchShelfCourse(packByKey(btn.dataset.k));goView('book')};
   });
+}
+function switchShelfCourse(pack){
+  const courses=visibleCourses();
+  const course=courses.find(g=>g.k===pack.key)||courses.find(g=>bookFiles(pack).includes(g.k));
+  if(course)switchCourse(course.k);
 }
 /* 加入书架＝把那本的正文抓进 IndexedDB（复用 autoLoad 那条管线）。
    失败要分开说：站点没带这本书 / 存不下 —— 前者再点一百次也没用。 */
 async function storeAdd(btn){
   const k=btn?btn.dataset.k:'';const p=packByKey(k);if(!p)return;
   const wasEmpty=STORE_BOOKS.every(function(b){return !onShelf(b.k)});
+  const hadLocal=bookFiles(p).some(f=>CH.some(c=>c.file===f));
   const label=btn.textContent;
   if(btn){btn.disabled=true;btn.textContent='正在加入…'}
   let n=0;
   try{n=(await autoLoad(null,p))||0}catch(e){console.warn('[书城] 加入失败',e);DBERR=DBERR||e}
   if(btn){btn.disabled=false;btn.textContent=label}
   if(n){
-    if(COURSE!==k)switchCourse(k);
+    switchShelfCourse(p);
     renderBook();renderStore();
     if(wasEmpty)goView('book');   /* 书架本来是空的：直接把人送到能开始读的地方 */
-    toast('已加入书架');
+    toast(hadLocal?'已加入缺少的分册，已保留同名本地正文':'已加入书架');
+  }else if(publishedBooks.has(k)&&onShelf(k)){
+    toast('书架已有这些分册，已保留本地正文');
+    renderStore();
   }else{
     const t=storeBook(k);
     toast(DBERR?'本地教材库未能保存这本书':'没取到这本书的正文：'+(t?t.title:k)+'，请查看资源提示');
@@ -4428,14 +4468,16 @@ if(!CSESS.some(function(x){return x&&x.id===CCUR})){CCUR=CSESS[0].id;LS.s('chat.
 function chatLogKey(id){return 'chat.log.'+id}
 function saveCS(){LS.s('chat.sessions',CSESS)}
 function chatCur(){return CSESS.filter(function(x){return x.id===CCUR})[0]||CSESS[0]}
-/* 成员清洗：去掉已删的人设、去重、裁到上限。发消息、渲染、提示词都走这一条 */
-function cleanMem(list){
+/* 持久化时只清理无效或超额的成员。当前版本暂不可用的伙伴只在使用时过滤。 */
+function normalizeMem(list,keys){
   const out=[];
   (Array.isArray(list)?list:[]).forEach(function(k){
-    if(out.length<CHAT_MAX&&out.indexOf(k)<0&&pKeys().indexOf(k)>=0)out.push(k);
+    if(out.length<CHAT_MAX&&!out.includes(k)&&keys.includes(k))out.push(k);
   });
   return out;
 }
+function cleanMem(list){return normalizeMem(list,pKeys())}
+function storedMem(list){return normalizeMem(list,[...Object.keys(PERSONA),...Object.keys(MYP)])}
 /* 老会话 / 备份带回来的会话可能没有 mem 或 beg：
    mem 补成「上次开群时那几位」，beg 按「这间房有没有用过」判断 ——
    已经有消息、或者迁移过老记录，都算开过场，别让升级后的用户被向导挡在历史外面。 */
@@ -4443,11 +4485,11 @@ function normCS(){
   let dirty=false;
   CSESS.forEach(function(c){
     if(!c||typeof c!=='object')return;
-    const ok=cleanMem(c.mem);
+    const ok=storedMem(c.mem);
     const same=Array.isArray(c.mem)&&c.mem.length===ok.length
       &&c.mem.every(function(k,i){return k===ok[i]});
     if(!same){
-      c.mem=ok.length?ok:cleanMem(GMEM).slice(0,CHAT_MAX);
+      c.mem=ok.length?ok:storedMem(GMEM);
       if(!c.mem.length)c.mem=pKeys().slice(0,1);
       dirty=true;
     }
@@ -4513,7 +4555,7 @@ function chatStarted(){const c=chatCur();return !!(c&&c.beg)}
 function chatTop(){return '含你 '+(members().length+1)+'/4 人'}
 /* 上次开群选的那几位，只用来给新建群的向导做默认勾选。
    备份可能带回 4 位以上：启动就清洗并裁到上限，免得一开向导就超员。 */
-const GMEM0=cleanMem(GMEM);
+const GMEM0=storedMem(GMEM);
 if(GMEM0.length!==GMEM.length||!GMEM.length){
   GMEM=GMEM0.length?GMEM0:pKeys().slice(0,1);
   saveMem();
@@ -4586,6 +4628,9 @@ function renderCSetup(){
 /* 点「开始群聊」：名字与成员一起写进这个会话，beg=true ⇒ 从此锁死 */
 function startChat(){
   const c=chatCur();if(!c)return;
+  if(storedMem(c.mem).some(k=>!pKeys().includes(k))){
+    toast('这间群有当前版本暂不可用的伙伴。恢复完整版后可继续，也可以新建群聊。');return;
+  }
   const picked=CSEL.slice(0,CHAT_MAX);
   if(!picked.length){toast('至少选一位伙伴进群');return}
   const nm=String(($('csName')||{}).value||'').trim().slice(0,16);

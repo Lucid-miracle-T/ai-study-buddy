@@ -4,7 +4,7 @@
 
 - **在线体验**：https://lucid-miracle-t.github.io/ai-study-buddy/ —— **精简版**：前三位伙伴（柯西 / 莱布尼茨 / 牛顿）、不含内置网课；默认首访载入**两册自制免费讲义**（真教材正文受版权限制，不随仓库分发）。完整的「三本教材 + 八位伙伴 + 网课」走下面的备用入口
 - **备用入口（完整版）**：https://gaoshu-xuexi.app.workbuddy.host/
-- **技术形态**：单页 `index.html` 和同目录的 `site-config.json`。无框架、无构建、无后端；**站点本身零依赖**，只有跑测试才需要装 jsdom
+- **技术形态**：单页 `index.html` 和同目录的 `site-config.json`。无框架、无构建、无后端；**站点本身零依赖**，测试使用 jsdom 和 fake-indexeddb
 
 ---
 
@@ -88,7 +88,7 @@ python -m http.server 8000
 直接双击 `index.html` 也能用大部分功能，但 `file://` 协议下读不到 `book/` 目录、也装不了 PWA，建议起个静态服务。
 
 > **别在这个目录里放 `package.json`。** 它是纯静态站，云平台靠 `index.html` 就能托管；一旦出现 `package.json`（哪怕只写了 `scripts.test`，只要有依赖或构建声明），平台就按「Node 应用」处理：要么找不到启动入口直接拒绝发布，要么按脚本里写死的端口起服务，而平台探的是注入的 `$PORT`，于是报「服务没有在指定端口上响应」。
-> 所以测试依赖用 `npm install jsdom --no-save` 装，跑 `node tests/run_all.js`，不需要 `package.json`。
+> 测试依赖用 `npm install jsdom fake-indexeddb --no-save --no-package-lock` 安装，跑 `node tests/run_all.js`，不需要 `package.json`。
 
 ---
 
@@ -205,7 +205,7 @@ VW=360 node scripts/probe_tables.mjs  # 窄屏：哪张表需要横滑、差多�
 改完跑测试：
 
 ```bash
-npm install jsdom --no-save   # 只装一个 jsdom（仅测试用），不生成 package.json
+npm install jsdom fake-indexeddb --no-save --no-package-lock
 node tests/run_all.js         # 一次跑完全部 37 套，按退出码汇总，约 5 分钟
 ```
 
@@ -243,6 +243,7 @@ node tests/test_mode.js          # 模式层与人格正交
 node tests/test_vid.js           # 网课栏目
 node tests/test_vpacks.js        # 内置网课包：自动入库 / 版本升级 / 状态保留 / 防误删
 node tests/test_lite.js          # 显式部署配置、子路径与根路径、缺失资源及安全回退
+node tests/test_site_config_regressions.js # 保留同名教材和关联记录，保留配置回退前的群聊成员
 node tests/test_sample.js        # 两册示例、首访加载、显式开启与手动加入
 ```
 

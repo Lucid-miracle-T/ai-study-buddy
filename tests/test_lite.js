@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { JSDOM, VirtualConsole } = require('jsdom');
+const requests = require('./idb-request-fixture');
 
 const SRC = () => fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const HTML = () => SRC().replace(/<script src="https:[^"]+"><\/script>/g, '');
@@ -17,7 +18,8 @@ function installIDB(win) {
         objectStoreNames: { contains: () => true }, createObjectStore() { return {} },
         transaction() {
           const os = {
-            put: o => { s.set(o.id, o); return {} }, getAll: () => ({ result: [...s.values()] }),
+            put: o => { s.set(o.id, o); return {} }, getAll: () => requests.getAll(s),
+            add: o => requests.add(s, o),
             delete: id => { s.delete(id); return {} }, clear: () => { s.clear(); return {} }
           };
           const t = { objectStore: () => os };

@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { JSDOM, VirtualConsole } = require('jsdom');
+const requests = require('./idb-request-fixture');
 
 const ROOT = path.join(__dirname, '..');
 const SRC = () => fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
@@ -26,7 +27,8 @@ function installIDB(win) {
         transaction() {
           const os = {
             put: o => { s.set(o.id, o); return {} },
-            getAll: () => ({ result: [...s.values()] }),
+            getAll: () => requests.getAll(s),
+            add: o => requests.add(s, o),
             delete: id => { s.delete(id); return {} },
             clear: () => { s.clear(); return {} }
           };
