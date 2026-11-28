@@ -1,0 +1,357 @@
+/* These tests use native Chromium storage and download events. */
+const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { chromium } = require('playwright-core');
+
+const project = path.join(__dirname, '..');
+const controls = {
+  start: '#full-export-start',
+  download: '#full-export-download',
+  cancel: '#full-export-cancel',
+  status: '#full-export-status',
+  omissions: '#full-export-omissions',
+  counts: '#full-export-counts'
+};
+const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH9QAAAAASUVORK5CYII=';
+const avatar = 'data:image/jpeg;base64,/9j/2Q==';
+const course = '资料 中文/课 一.pdf';
+const chapter = course + '#1';
+const salt = '本地凭据保密';
+const messages = [{ r: 'user', c: '怎么求导？', s: 's01', img: image },
+  { r: 'a', c: '你能描述一下切线吗？', s: 's01' }];
+const chat = [{ r: 'me', c: '群聊记录' }];
+const allowed = {
+  'gx.course': course, 'gx.bkn': chapter, ['gx.bkn.' + course]: chapter,
+  'gx.msgs': [{ r: 'user', c: '旧课堂' }], 'gx.msgs.__free': [{ r: 'user', c: '旧自由问答' }],
+  ['gx.msgs.' + course]: messages,
+  'gx.prog': { [chapter]: 1 }, ['gx.prog.' + course]: { [chapter]: 2 },
+  'gx.ctx': [chapter], ['gx.ctx.' + course]: [chapter],
+  'gx.cards': [{ id: 'w01', c: course, s: 's01', q: '错题', a: 'A', w: 1 },
+    { id: 'f01', c: course, s: 's01', q: '闪卡', a: 'B' }],
+  'gx.chat': chat, 'gx.chat.sessions': [{ id: 'g01', mem: ['cauchy', 'hidden'] }],
+  'gx.chat.cur': 'g01', 'gx.chat.members': ['cauchy', 'hidden'],
+  'gx.chat.migrated': 1, 'gx.chat.log.g01': chat,
+  'gx.vpos.set': '__v_stm1', 'gx.vpos.lec': '1', 'gx.vpos.ctx': '__v_stm1#1',
+  'gx.myps': { custom: { n: '我的导师', p: '请追问', nested: [{ api_key: salt, detail: '保留' }] } },
+  'gx.pm': { custom: '多举例' }, 'gx.who': 'custom', 'gx.me': { name: '林', av: avatar },
+  'gx.avatars': { custom: avatar }, 'gx.pref': '逐步提示', 'gx.meth.v2': '规则说明',
+  'gx.meth': '旧规则', 'gx.mode': 'teach', 'gx.pace': 'mid', 'gx.qden': 'one',
+  'gx.act': 'mid', 'gx.sendkey': 'ctrl', 'gx.fsz': '1', 'gx.syma': 1, 'gx.symt': 'base',
+  'gx.tts': 0, 'gx.ttsrate': 1.1, 'gx.theme': 'dark', 'gx.stats': { i: 23, o: 14, days: {} },
+  'gx.view': 'lesson', 'gx.guide.seen': 1, 'gx.hasbook': 1, 'gx.wfilter': 'all',
+  ['gx.csel.' + course]: 's01', ['gx.sess.' + course]: [{ id: 's01', t: 123, ch: chapter, title: '导数' }],
+  ['gx.cur.' + course]: 's01', 'gx.cfg': { prov: 'custom', model: 'fixture-model', key: salt,
+    base: 'https://localhost/secret', extra: { connectionKey: 'nested-secret-marker' } }
+};
+const books = [
+  { id: chapter, file: course, title: '一', txt: '第一节\n\n教材正文 🌱', level: 1 },
+  { id: course + '#2', file: course, title: '二', txt: '第二节\n\n接续。', level: 2 }
+];
+const inaccessibleBook = { id: '第1章 行列式.md#1', file: '第1章 行列式.md', title: '行列式',
+  txt: '之前保存的教材包正文', level: 1 };
+const videos = [{ id: '__v_stm1', builtin: true, ver: '1', title: '隐藏网课',
+  url: 'https://example.test/learn', items: [{ t: '第二讲', st: 2 }, { t: '第一讲', st: 1, doc: '字幕' }] }];
+
+async function setup(browser, base, withApp = true) {
+  const [html, script] = await Promise.all([
+    fs.readFile(path.join(project, 'index.html'), 'utf8'),
+    fs.readFile(path.join(project, 'full-data-export.js'))
+  ]);
+  // Missing-store tests isolate the exporter from the app's own startup DB creation.
+  const exportPage = withApp ? html : html.replace(/<script>\s*const P='gx\.';[\s\S]*?<\/script>/, '');
+  const context = await browser.newContext({ acceptDownloads: true });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route => {
+    const url = route.request().url();
+    if (url === base) return route.fulfill({ contentType: 'text/html;charset=utf-8', body: exportPage });
+    if (url === new URL('full-data-export.js', base).href) {
+      return route.fulfill({ contentType: 'text/javascript;charset=utf-8', body: script });
+    }
+    if (url === new URL('site-config.json', base).href) {
+      return route.fulfill({ json: { edition: 'lite', enabledPacks: [], proxyBaseUrl: '' } });
+    }
+    return route.abort();
+  });
+  await page.goto(base);
+  if (withApp) {
+    await page.evaluate('siteReady');
+    await page.evaluate("goView('set')");
+  } else {
+    await page.evaluate(selector => {
+      // Show the production Settings markup without running unrelated app startup.
+      let element = document.querySelector(selector);
+      for (; element; element = element.parentElement) {
+        if (getComputedStyle(element).display === 'none') element.style.display = 'block';
+      }
+    }, controls.start);
+  }
+  return { page, context, errors };
+}
+
+async function seed(page, storage, chapters, collections) {
+  await page.evaluate(async ({ storage, chapters, collections }) => {
+    localStorage.clear();
+    for (const [key, value] of Object.entries(storage)) {
+      localStorage.setItem(key, JSON.stringify(value));
+    }
+    for (const [name, store, rows] of [['gxbook', 'ch', chapters], ['gxvid', 'vid', collections]]) {
+      if (rows === undefined) continue;
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.open(name);
+        request.onupgradeneeded = () => request.result.createObjectStore(store, { keyPath: 'id' });
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction(store, 'readwrite');
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onabort = () => { db.close(); reject(tx.error); };
+          for (const row of rows) tx.objectStore(store).put(row);
+        };
+      });
+    }
+  }, { storage, chapters, collections });
+}
+
+async function rawSnapshot(page) {
+  return page.evaluate(async () => {
+    const databases = await indexedDB.databases();
+    const read = (name, store) => new Promise((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onsuccess = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(store)) { db.close(); resolve(null); return; }
+        const tx = db.transaction(store, 'readonly');
+        const record = tx.objectStore(store).getAll();
+        tx.oncomplete = () => { db.close(); resolve(record.result); };
+        tx.onabort = () => { db.close(); reject(tx.error); };
+      };
+      request.onerror = () => reject(request.error);
+    });
+    return {
+      storage: Object.keys(localStorage).map(key => [key, localStorage.getItem(key)]),
+      databases,
+      book: databases.some(db => db.name === 'gxbook') ? await read('gxbook', 'ch') : null,
+      video: databases.some(db => db.name === 'gxvid') ? await read('gxvid', 'vid') : null
+    };
+  });
+}
+
+async function expectStatus(page, expression) {
+  await page.waitForFunction(({ selector, source }) => new RegExp(source).test(document.querySelector(selector).textContent),
+    { selector: controls.status, source: expression.source });
+}
+
+async function downloaded(page) {
+  const [event] = await Promise.all([page.waitForEvent('download'), page.locator(controls.download).click()]);
+  assert.equal(await event.failure(), null);
+  const raw = await fs.readFile(await event.path(), 'utf8');
+  const output = JSON.parse(raw);
+  assert.equal(output.app, 'ai-study-buddy');
+  assert.equal(output.formatVersion, 1);
+  assert.equal(output.dataSchemaVersion, 1);
+  assert.match(output.backupId, /^[\da-f-]{36}$/);
+  assert.equal(event.suggestedFilename(), 'ai-study-buddy-' + output.backupId + '.json');
+  assert.equal(new Date(output.createdAt).toISOString(), output.createdAt);
+  assert.equal(output.integrity.scope, 'data');
+  assert.equal(output.integrity.algorithm, 'SHA-256');
+  assert.equal(output.integrity.hash, createHash('sha256').update(JSON.stringify(output.data), 'utf8').digest('hex'));
+  await expectStatus(page, /已发起 JSON 下载/);
+  return { output, raw };
+}
+
+async function pathCase(browser, base) {
+  const { page, context, errors } = await setup(browser, base);
+  try {
+    await seed(page, { ...allowed, 'gx.key': 'legacy-secret-marker',
+      'gx.proxy': { url: 'https://proxy.test', invite: 'proxy-secret-marker' },
+      'gx.unknown': 'unregistered-marker', 'gx.msgs.': 'invalid-prefix-marker', 'other.app': 42 },
+    [...books, inaccessibleBook], videos);
+    assert.equal(await page.evaluate('LITE'), true);
+    await page.evaluate('vLoad()');
+    assert.equal(await page.evaluate("VS.some(set => set.id === '__v_stm1')"), false);
+    assert.equal(await page.evaluate("storeCards().some(book => book.k === '__local2')"), false);
+    const before = await rawSnapshot(page);
+    await page.locator(controls.start).click();
+    await expectStatus(page, /请核对数量/);
+    assert.match(await page.locator(controls.counts).innerText(), /教材：2[\s\S]*附件：2/);
+    assert.match(await page.locator(controls.omissions).innerText(), /PDF\/EPUB 未持久化/);
+    const { output, raw } = await downloaded(page);
+    const local = Object.fromEntries(output.data.localStorage.map(({ key, value }) => [key, value]));
+    assert.deepEqual(Object.keys(local).sort(), Object.keys(allowed).sort());
+    assert.deepEqual(output.data.localStorage.map(row => row.key),
+      before.storage.map(([key]) => key).filter(key => Object.hasOwn(allowed, key)));
+    assert.deepEqual(local, { ...allowed, 'gx.cfg': { prov: 'custom', model: 'fixture-model' },
+      'gx.myps': { custom: { n: '我的导师', p: '请追问', nested: [{ detail: '保留' }] } } });
+    assert.deepEqual(output.data.bookChapters, before.book);
+    assert.ok(output.data.bookChapters.some(row => row.id === inaccessibleBook.id));
+    assert.deepEqual(output.data.videoCollections, videos);
+    assert.deepEqual(Buffer.from(local['gx.msgs.' + course][0].img.split(',')[1], 'base64'),
+      Buffer.from(image.split(',')[1], 'base64'));
+    assert.deepEqual(output.integrity.counts, {
+      books: 2, chapters: 3, studySessions: 1, messages: 5, wrongAnswers: 1, flashcards: 1,
+      groupChats: 1, videoCollections: 1, attachments: 2
+    });
+    assert.deepEqual(output.coverage.localStorage,
+      { status: 'complete', skippedKeys: 2, credentialKeys: 2, damagedRecords: 0 });
+    for (const secret of [salt, 'legacy-secret-marker', 'proxy-secret-marker', 'nested-secret-marker',
+      'unregistered-marker', 'invalid-prefix-marker', 'https://localhost/secret', 'https://proxy.test']) {
+      assert.equal(raw.includes(secret), false);
+    }
+    const rejected = page.waitForEvent('dialog').then(async dialog => {
+      const { type, message } = { type: dialog.type(), message: dialog.message() };
+      await dialog.dismiss();
+      assert.equal(type, 'alert');
+      assert.match(message, /旧版恢复入口无法打开/);
+    });
+    await page.locator('#impf').setInputFiles({
+      name: 'full-export.json', mimeType: 'application/json', buffer: Buffer.from(raw)
+    });
+    await rejected;
+    assert.deepEqual(await rawSnapshot(page), before);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+async function missingAndEmpty(browser) {
+  const { page, context, errors } = await setup(browser, 'https://empty.study.test/', false);
+  try {
+    await seed(page, {}, [], undefined);
+    const before = await rawSnapshot(page);
+    await page.locator(controls.start).click();
+    await expectStatus(page, /部分数据未能读取/);
+    assert.match(await page.locator(controls.omissions).innerText(), /网课合集：原数据库不存在/);
+    const { output } = await downloaded(page);
+    assert.deepEqual(output.data, { localStorage: [], bookChapters: [] });
+    assert.deepEqual(output.coverage.videoCollections, { status: 'missing', reason: 'databaseMissing' });
+    assert.equal(output.integrity.counts.chapters, 0);
+    assert.equal(output.integrity.counts.videoCollections, null);
+    assert.deepEqual(await rawSnapshot(page), before);
+    await page.evaluate(() => new Promise((resolve, reject) => {
+      const request = indexedDB.open('gxvid');
+      request.onsuccess = () => { request.result.close(); resolve(); };
+      request.onerror = () => reject(request.error);
+    }));
+    await page.locator(controls.start).click();
+    await expectStatus(page, /部分数据未能读取/);
+    const { output: noStore } = await downloaded(page);
+    assert.deepEqual(noStore.coverage.videoCollections, { status: 'missing', reason: 'storeMissing' });
+    assert.equal(Object.hasOwn(noStore.data, 'videoCollections'), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+async function damagedAndLarge(browser) {
+  const { page, context, errors } = await setup(browser, 'https://large.study.test/', false);
+  try {
+    const large = '自用讲义 🌱\n'.repeat(18000);
+    const records = Array.from({ length: 12 }, (_, i) => ({
+      id: 'large#' + String(i).padStart(2, '0'), file: 'large', txt: large + i
+    }));
+    await seed(page, { 'gx.msgs.__free': messages }, [...records, { id: 'broken', file: 42 }], videos);
+    await page.evaluate(() => {
+      localStorage.setItem('gx.stats', '{损坏');
+      localStorage.setItem('gx.cards', '{"invalid":true}');
+    });
+    const before = await rawSnapshot(page);
+    await page.locator(controls.start).click();
+    await expectStatus(page, /部分数据未能读取/);
+    assert.match(await page.locator(controls.omissions).innerText(), /跳过 2 条损坏/);
+    const { output, raw } = await downloaded(page);
+    assert.ok(Buffer.byteLength(raw) > 2 * 1024 * 1024);
+    assert.deepEqual(output.data.bookChapters, records);
+    assert.deepEqual(output.data.localStorage, [{ key: 'gx.msgs.__free', value: messages }]);
+    assert.equal(output.coverage.bookChapters.damagedRecords, 1);
+    assert.equal(output.coverage.localStorage.damagedRecords, 2);
+    assert.deepEqual(await rawSnapshot(page), before);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+async function credentialAndQuota(browser) {
+  const { page, context, errors } = await setup(browser, 'https://quota.study.test/', false);
+  try {
+    for (const storage of [
+      { 'gx.cfg': { key: salt, extra: { connectionKey: 'nested-secret-marker' } },
+        'gx.pref': '连接资料中附有 ' + salt },
+      { 'gx.cfg': { extra: [{ connectionKey: 'nested-secret-marker' }] },
+        'gx.pref': '课堂文本带有 nested-secret-marker' },
+      { 'gx.pref': 'Bearer DEMO_TEST_TOKEN_ONLY' }
+    ]) {
+      await seed(page, storage, books, videos);
+      const before = await rawSnapshot(page);
+      await page.locator(controls.start).click();
+      await expectStatus(page, /发现疑似凭证/);
+      assert.equal(await page.locator(controls.download).isVisible(), false);
+      await page.locator(controls.cancel).click();
+      assert.equal(await page.locator(controls.status).isVisible(), false);
+      assert.deepEqual(await rawSnapshot(page), before);
+    }
+    await seed(page, {}, [], []);
+    const before = await rawSnapshot(page);
+    await page.evaluate(() => {
+      const transaction = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = function (...args) {
+        if (this.name === 'gxvid' && args[1] === 'readonly') {
+          throw new DOMException('Test read failure', 'QuotaExceededError');
+        }
+        return transaction.apply(this, args);
+      };
+      window.restoreTransaction = () => { IDBDatabase.prototype.transaction = transaction; };
+    });
+    await page.locator(controls.start).click();
+    await expectStatus(page, /部分数据未能读取/);
+    await page.evaluate('restoreTransaction()');
+    assert.match(await page.locator(controls.omissions).innerText(), /网课合集：存储配额异常/);
+    const { output } = await downloaded(page);
+    assert.equal(Object.hasOwn(output.data, 'videoCollections'), false);
+    assert.equal(output.coverage.videoCollections.reason, 'quotaExceeded');
+    assert.deepEqual(await rawSnapshot(page), before);
+    let downloads = 0;
+    page.on('download', () => { downloads++; });
+    await page.locator(controls.start).click();
+    await expectStatus(page, /请核对数量/);
+    await page.evaluate(() => {
+      const OriginalBlob = window.Blob;
+      window.Blob = function () { throw new DOMException('Fixture quota', 'QuotaExceededError'); };
+      window.restoreBlob = () => { window.Blob = OriginalBlob; };
+    });
+    await page.locator(controls.download).click();
+    await expectStatus(page, /未发起下载：存储配额异常/);
+    assert.equal(downloads, 0);
+    assert.deepEqual(await rawSnapshot(page), before);
+    await page.evaluate('restoreBlob()');
+    await downloaded(page);
+    assert.equal(downloads, 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+(async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await pathCase(browser, 'https://study.test/');
+    console.log('PASS Chromium root: whitelist, legacy, hidden content, attachment bytes, SHA-256, no writes');
+    await pathCase(browser, 'https://study.test/ai-study-buddy/');
+    console.log('PASS Chromium subpath: whitelist, legacy, hidden content, attachment bytes, SHA-256, no writes');
+    await missingAndEmpty(browser);
+    console.log('PASS Chromium empty versus missing store/database; missing DB stays absent');
+    await damagedAndLarge(browser);
+    console.log('PASS Chromium damaged local/DB records and large UTF-8 export');
+    await credentialAndQuota(browser);
+    console.log('PASS Chromium credential warning/cancel, quota read/download failures and retry');
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1602,6 +1602,7 @@ body.mobile .gd-row button{margin-left:auto}
           <h2>数据</h2>
           <div class="hint">教材正文存在浏览器 IndexedDB，其余（对话、闪卡、进度、习惯、接口配置）在 localStorage。清浏览器数据、换设备、或在不同的链接之间切换，这些都带不过去——所以重要的时候先导出一份。</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button id="full-export-start">导出完整本地数据</button>
             <button id="expall">导出学习记录</button>
             <button id="impall">从备份恢复</button>
             <button id="wipe">清空全部本地数据</button>
@@ -1611,8 +1612,15 @@ body.mobile .gd-row button{margin-left:auto}
                手机文件选择器会把它显示成灰色、点不动 —— 这是「换设备后恢复不了」的头号原因。 -->
           <input id="impf" type="file" accept=".json,application/json,text/plain,application/octet-stream" style="display:none">
           <div class="help" style="margin-top:10px">
-            导出的是<b>全部对话、闪卡、掌握进度、勾选、习惯设置、伙伴与接口配置</b>；<b>不含 API Key 与代理邀请码</b>，也不含教材正文（换设备后重新「载入全部内置教材」即可）。<br><br>
-            换手机、换浏览器、清缓存之前先导出一次；在新环境里点「从备份恢复」选中那个文件，记录就回来了。
+            完整导出包含已保存的教材正文、学习记录和网课合集。原始 PDF/EPUB 未持久化，无法恢复。完整导出文件暂不能用此页的旧版恢复入口打开。<br><br>
+            「导出学习记录」生成旧版备份，供「从备份恢复」使用。旧版备份不含教材正文、API Key 和代理邀请码。
+          </div>
+          <div id="full-export-panel" class="help" hidden>
+            <p id="full-export-status" role="status"></p>
+            <ul id="full-export-counts" aria-label="导出数据数量" hidden></ul>
+            <ul id="full-export-omissions" aria-label="未包含的数据及原因" hidden></ul>
+            <button id="full-export-download" hidden>下载 JSON</button>
+            <button id="full-export-cancel">取消</button>
           </div>
         </div>
         <div class="card2">
@@ -5773,6 +5781,7 @@ $('impf').onchange=async function(){
   if(!f)return;
   let j=null;
   try{j=JSON.parse(await f.text())}catch(e){}
+  if(j&&j.app===BKP&&j.formatVersion!==undefined){alert('此文件是完整数据导出，旧版恢复入口无法打开。');return}
   if(!j||j.app!==BKP||!j.data||typeof j.data!=='object'){alert('这不是本站导出的备份文件。');return}
   const ks=Object.keys(j.data);
   if(!ks.length){alert('备份文件里没有记录。');return}
@@ -5934,5 +5943,6 @@ window.addEventListener('katexready',function(){
   toast(window.__kx?'公式渲染已就绪':'公式渲染库加载失败，已转为可读文本模式');
 });
 </script>
+<script src="full-data-export.js" defer></script>
 </body>
 </html>

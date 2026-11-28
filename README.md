@@ -37,7 +37,7 @@
 | **书架管理** | 设置页列出书架上的每本书和各自的册数 / 对话条数 / 闪卡张数 / 掌握节数：**清空记录**只把对话、闪卡、掌握进度归零（正文和勾选留着，随时重新开课），**移出书架**连正文一起移除（书城里的书之后还能再加回来） |
 | **操作习惯** | 设置页可改：发送方式（Ctrl+Enter / Enter）、**伙伴一次问几个问题**（一次一问 / 一次 2–3 问）、**伙伴的动作与神态描写**（关闭 / 自然 / 丰富）、对话字号（标准 / 大 / 特大）、符号面板是否默认展开 |
 | **PWA** | 可"添加到主屏幕"，全屏无地址栏；移动端已适配 |
-| **数据备份** | 一键导出全部学习记录为 JSON（**不含 API Key / 邀请码**），换设备/清缓存后「从备份恢复」带回；名字、头像、群聊记录与成员名单也在里面 |
+| **数据备份** | 设置 → 数据可选择「导出完整本地数据」，预览后下载含教材、学习记录和网课合集的 JSON。旧版「导出学习记录」及其恢复入口仍可使用 |
 
 **五个教学模式**：讲解（默认）／陪练出题（只出题不提示，答完才判）／批改我的解答（按阅卷标准给分 + 逐条标硬伤）／考试视角（题型、分值、得分点、失分点）／工程接口（接到专业课，带单位的真实算例）。
 
@@ -96,7 +96,7 @@ python -m http.server 8000
 
 - **代码里没有任何密钥**。你填的 API key 只存在自己浏览器的 localStorage
 - 页面**直接请求你填的那家 API**，不经任何中间服务器
-- 教材正文、对话、进度、闪卡全在你自己设备上。清浏览器数据会一起没，重要的话用设置页「导出全部数据」备份
+- 教材正文、对话、进度、闪卡全在你自己设备上。清浏览器数据会一起没，重要的话用设置页「导出完整本地数据」留存
 
 ---
 
@@ -247,12 +247,13 @@ node tests/test_site_config_regressions.js # 保留同名教材和关联记录�
 node tests/test_sample.js        # 两册示例、首访加载、显式开启与手动加入
 ```
 
-手动教材导入的原生 IndexedDB 回归测试使用 Chromium。测试只读取本地页面，并模拟选文件和失败请求。
+手动教材导入与完整数据导出的回归测试使用 Chromium 原生 IndexedDB。本地测试覆盖根路径与子路径，包含数据冲突、实际文件下载和故障注入。
 
 ```bash
 npm install jsdom fake-indexeddb playwright-core --no-save --no-package-lock
 npx playwright-core install chromium-headless-shell
 node tests/browser_manual_import.cjs
+node tests/browser_full_data_export.cjs
 ```
 
 涉及**布局和滚动**的问题，jsdom 测不了（它没有布局引擎，`scrollTop` / `scrollHeight` 恒为 0）。
@@ -274,6 +275,16 @@ node scripts/probe_scroll.mjs http://127.0.0.1:8899/index.html
 **欢迎提的 Issue**：谁的提示词说得更好、某个模式不好用、新学科适配、bug、教材转换经验。
 
 ---
+
+## 完整本地数据导出
+
+在「设置 → 数据 → 导出完整本地数据」查看预览，再下载 UTF-8 JSON。导出读取当前浏览器、当前站点 origin 中的数据，包含 Lite 界面隐藏但仍保存在本地的记录。文件不依赖站点域名或部署路径。旧版「从备份恢复」只接受旧版学习记录备份。
+
+文件标识为 `app: "ai-study-buddy"`，当前 `formatVersion` 与 `dataSchemaVersion` 都为 `1`。`backupId` 是每次导出的 UUID，`createdAt` 是 UTC 时间。`data.localStorage` 是白名单中的 `{key, value}` 数组，`data.bookChapters` 和 `data.videoCollections` 分别保存 `gxbook.ch` 和 `gxvid.vid` 的记录。记录保留 ID、集合顺序和内嵌图片数据。教材数按文件名去重，附件数按已保存的图片数据 URI 去重。群聊镜像与当前群日志相同时只计一次消息，两份原始记录都会保留。
+
+`coverage` 分别记录三类存储的读取结果。`complete` 表示完成读取，`partial` 表示只读到部分有效记录，`missing` 表示数据库或表缺失，`unreadable` 表示读取失败。`[]` 表示已完整检查且为空。对应的 `data` 字段缺失表示未获得可用数据，数量写为 `null`。`integrity.hash` 是文件内 `data` 对象的紧凑 JSON 文本按 UTF-8 计算的 SHA-256 小写十六进制值，`integrity.counts` 保存预览数量。校验使用浏览器 Web Crypto。各存储分别读取，导出期间请避免在其他标签页更新数据。
+
+原始 PDF/EPUB 和视频源文件没有持久化，附件保留的是浏览器已保存的图片版本。导出排除已知凭证字段和自定义连接配置，保留服务商与模型偏好。发现疑似凭证时暂停下载。自由文本、图片和任意新字段中的隐私信息仍需自行检查。JSON 文件包含学习记录和图片，未加密。
 
 ## License
 
