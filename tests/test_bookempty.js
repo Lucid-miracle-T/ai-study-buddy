@@ -74,6 +74,7 @@ function boot(store, verdict, lsSeed) {
         const base = name.replace(/\.md$/, '');
         return Promise.resolve({ ok: true, status: 200, text: async () => '# ' + base + '\n\n正文一段。\n' });
       };
+      require('./site-fixture')(win, 'full', ['__local']);
       if (lsSeed) Object.keys(lsSeed).forEach(k => win.localStorage.setItem(k, lsSeed[k]));
     }
   });
@@ -149,7 +150,7 @@ function boot(store, verdict, lsSeed) {
   const C = mk(b3.wnd);
   await wait(3600);
   ok(C.ev('CH.length') > 0, '没人干预，教材自己补上了（CH=' + C.ev('CH.length') + ' 节）');
-  const perRound3 = C.ev('PACKS.reduce(function(n,p){return n+p.files.length},0)');
+  const perRound3 = C.ev('packByKey("__local").files.length');
   const b3book = b3.calls.book().length;
   ok(b3book > perRound3, '确实跑了不止一轮（' + b3book + ' 次 > 一轮 ' + perRound3 + ' 册）');
   C.ev('goView("book")');

@@ -59,7 +59,7 @@ function installIDB(win) {
 }
 
 /* realBook: 真教材（book/ 下除示例以外）取不取得到 */
-function boot(url, realBook) {
+function boot(url, realBook, enableSample = !realBook) {
   const vc = new VirtualConsole(); const errs = [];
   vc.on('jsdomError', e => {
     const m = e.message || String(e);
@@ -89,6 +89,7 @@ function boot(url, realBook) {
         }
         return Promise.resolve({ ok: false, status: 404, text: async () => '' });
       };
+      if(realBook) require('./site-fixture')(win, 'full', enableSample ? ['__local','__sample'] : ['__local']);
     }
   });
   return { dom, calls, errs };
@@ -190,7 +191,7 @@ function boot(url, realBook) {
     });
     ok(realCalls.length === 0, '没有去抓那 9 个注定 404 的真教材（实际发了 ' + realCalls.length + ' 个请求）');
     ok(A.ev('CH.length') === SAMPLE_SECTIONS, '体验版照样有两册讲义可上：' + A.ev('CH.length'));
-    ok(A.ev('PACKS.length') === 2, '体验版只剩高数 + 原创讲义（裁剪没受影响）');
+    ok(A.ev('site.enabledPacks.join(",")') === '__sample,__origin', '默认只启用示例与原创讲义');
     ok(A.tabs().some(t => /免费讲义/.test(t)), '体验版课程标签里有免费讲义：' + A.tabs().join(' | '));
   }
 
@@ -200,7 +201,7 @@ function boot(url, realBook) {
   log('');
   log('=== 4.5 主站主动载入免费讲义 ===');
   {
-    const b = boot('https://x.test/', true);
+    const b = boot('https://x.test/', true, true);
     const A = mk(b.dom.window);
     await wait(3200);
     ok(b.errs.length === 0, '没有崩' + (b.errs.length ? '：' + b.errs.join(' / ') : ''));

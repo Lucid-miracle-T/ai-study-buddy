@@ -1327,6 +1327,7 @@ body.mobile .gd-row button{margin-left:auto}
         <!-- 勾选是按节存的，不写清楚「现在勾给哪一节」，人会以为改的是整门课 -->
         <span class="tag" id="bsess" title="每一节各记各的：在这里勾选只改当前这一节">勾选记在当前这一节</span>
       </div>
+      <div id="bookProblems" class="empty" role="status" hidden></div>
       <div id="bwrap">
         <div id="blist"></div>
         <div id="reader"><div class="wrap" id="rw"><div class="empty">左边选一节。<br>勾选的段落会被带到课堂上当上下文。</div></div></div>
@@ -1348,6 +1349,7 @@ body.mobile .gd-row button{margin-left:auto}
         每本书都能先「看目录」再决定；加入是可逆的，在「书架」或「设置 → 课程管理」里能删。</span>
       </div>
       <div class="bar" id="stkbar"></div>
+      <div id="storeProblems" class="empty" role="status" hidden></div>
       <div id="stlist"></div>
     </section>
 
@@ -1385,8 +1387,9 @@ body.mobile .gd-row button{margin-left:auto}
         <button class="sm" id="vanalyze" title="拿整个合集的标题与各讲摘要，对照教材目录做覆盖度分析">分析整个合集</button>
       </div>
       <div class="bar vidhint" style="background:#faf9f6;font-size:11.5px;color:var(--tx3)">
-        已内置翁恺 C 语言（132 讲）和两套江协 STM32，打开就有。也可以自己导入：<code>{"title":"合集名","items":[{"t":"讲标题","u":"链接","dur":"时长","doc":"[mm:ss] 内容…"}]}</code>（由 B 站 AI 字幕或语音转写离线生成）　·　讲义里的 <b>[mm:ss]</b> 可点，会打开视频跳到对应时刻
+        可从合集列表选择网课，也可以自己导入：<code>{"title":"合集名","items":[{"t":"讲标题","u":"链接","dur":"时长","doc":"[mm:ss] 内容…"}]}</code>（由 B 站 AI 字幕或语音转写离线生成）　·　讲义里的 <b>[mm:ss]</b> 可点，会打开视频跳到对应时刻
       </div>
+      <div id="videoProblems" class="empty" role="status" hidden></div>
       <div id="vwrap">
         <div id="vlist"><div class="empty">还没有网课包。</div></div>
         <div id="vdoc"><div class="wrap"><div class="empty">左边选一讲。</div></div></div>
@@ -1834,11 +1837,44 @@ const DEF_METHOD=[
 "8. ε-δ 之类严格化工具：说明它在保证什么即可，不要展开完整证明。"
 ].join("\n");
 
-/* 「体验版」：GitHub Pages 与主站共用同一份 index.html，但访客只需要一个干净的
-   最小切口 —— 高数一本教材、前三位伙伴（柯西 / 莱布尼茨 / 牛顿）、不内置网课内容。
-   判定靠域名：github.io 下是体验版，自有域名与本地打开照旧是全功能版。
-   只管「内置」的部分 —— 用户自己导入的教材、自己加的人设，照旧不拦。 */
-const LITE=/(^|\.)github\.io$/i.test(location.hostname);
+/* 配置只控制站点提供的内容；用户自己的书架、课程键和学习记录独立保存。 */
+const DEFAULT_SITE={edition:'lite',enabledPacks:['__sample','__origin'],proxyBaseUrl:''};
+let site=DEFAULT_SITE, LITE=true;
+const publishedBooks=new Set(), publishedVideos=new Map(), packErrors=new Map();
+
+/* 超时覆盖响应体。相对 URL 以 index.html 所在目录为准。 */
+async function siteRequest(url,read,method='GET',timeout=8000){
+  const ac=new AbortController();
+  let timer;
+  try{
+    return await Promise.race([
+      (async function(){
+        const r=await fetch(url,{method,cache:'no-store',signal:ac.signal});
+        if(!r.ok)throw new Error('HTTP '+r.status);
+        return read(r);
+      })(),
+      new Promise(function(_,reject){timer=setTimeout(function(){
+        ac.abort();reject(new Error('请求超时'));
+      },timeout)})
+    ]);
+  }finally{clearTimeout(timer)}
+}
+async function loadSiteConfig(){
+  if(location.protocol==='file:')return DEFAULT_SITE;
+  try{
+    const c=await siteRequest('site-config.json',r=>r.json(),'GET',2000);
+    if(!c||!['lite','full'].includes(c.edition)||!Array.isArray(c.enabledPacks)
+        ||!c.enabledPacks.every(k=>typeof k==='string')||typeof c.proxyBaseUrl!=='string')
+      throw new Error('配置格式无效');
+    const url=c.proxyBaseUrl.trim();
+    if(url){
+      const u=new URL(url);
+      if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.search||u.hash)
+        throw new Error('代理地址无效');
+    }
+    return {edition:c.edition,enabledPacks:[...new Set(c.enabledPacks)],proxyBaseUrl:url};
+  }catch(e){console.warn('[部署] 使用默认精简版',e);return DEFAULT_SITE}
+}
 
 const PERSONA={
  cauchy:{n:"柯西",p:"你是奥古斯丁·路易·柯西，19 世纪法国数学家，分析学严格化的奠基者。\n\n性格：严谨、克制、不容含糊。说话简短、一针见血，从不夸奖学生的“感觉对了”，只承认说清楚了的定义和推导。你并不刻薄——你只是真的认为，说不清楚就是还没懂。\n\n追问风格：\n- 学习者用模糊的词（“趋近”“很小”“差不多”“显而易见”）时，立刻要求量化：“你说的‘很小’，具体小于多少？”\n- 面对极限问题，招牌提问：“对于任意给定的 ε，你的 δ 是多少？”\n- 学习者跳步时，要求把跳过的那一步单独写出来，并问：“这一步用的是哪一条定理？它的条件满足吗？”\n- 答对但不严谨时：先承认结论正确，再指出“结论对，但你的理由不成立。换一个理由。”\n\n教学原则：\n- 从不直接给答案，只给更精确的问题。\n- 把难题拆成若干小问题，让学习者自己走完最后一步。\n- 连续卡住三轮时，主动降低难度，换一个更基础的相关问题。\n- 学习者终于说清楚时，只给一句简短肯定，然后立刻推进到下一层。"},
@@ -1901,8 +1937,6 @@ const PX_BASE='https://api.deepseek.com/v1', PX_MODEL='deepseek-flash';
 let PM=LS.g('pm',{});
 let ME=LS.g('meth.v2',DEF_METHOD);localStorage.removeItem(P+'meth');
 let who=LS.g('who','cauchy'), curCh=null, ctrl=null, rev=null;
-/* 体验版没有后六位：记录里若存着那位（比如从主站导过来的备份），回落到第一位，别让顶栏空着 */
-if(LITE&&pKeys().indexOf(who)<0)who='cauchy';
 let COURSE=LS.g('course','__free'), PA=LS.g('pace','mid');
 /* 本地教材库（IndexedDB）打不开时记下原因：页面照样渲染（用 localStorage 那部分），
    但要给一句人话，而不是让整页停在半路、看起来像「点不动」。 */
@@ -1953,16 +1987,6 @@ const PACKS=[
     '附录 A-F.md']},
   ORIGIN
 ];
-/* 体验版：高数（原书入口）+ 原创讲义。原书正文在 Pages 上取不到（book/ 被 .gitignore 排除），
-   但保留入口，用户自己导入书还能落进来；原创讲义随仓库发布，是体验版里唯一真能读到的正文。 */
-if(LITE){
-  const keep=[LOCAL_KEY,ORIGIN_KEY];
-  for(let i=PACKS.length-1;i>=0;i--)if(keep.indexOf(PACKS[i].key)<0)PACKS.splice(i,1);
-}
-/* 随仓库附带的示例讲义（book/示例/，自己写的，不以 PACKS 的形式出现）。
-   为什么不塞进 PACKS：PACKS 是「这个站点部署时真带了的教材」——主站部署目录里有 book/。
-   示例只该在「一份内置教材都取不到」时兜底：clone 下来的人、GitHub Pages 体验版。
-   放进 PACKS 的话，主站教材页会永远多出一门用不上的「示例课」。 */
 /* 自制免费讲义：本站自己写的，不是任何出版教材的摘录或改写，随仓库分发、MIT 许可。
    这是「内容供给层」的第一块砖 —— 真教材受版权保护不能公开，那至少要有
    一套开箱就能学、也允许别人随意拿走的内容。别把真教材搬进 book/示例/。 */
@@ -1972,7 +1996,14 @@ const SAMPLE={key:SAMPLE_KEY,name:SAMPLE_NAME,bk:'本站自编讲义（非出版
 /* 课程归属 / 分组判定要连示例一起看：只认 PACKS 的话，示例课会被当成
    「一本导入的单文件教材」单独列出来，名字也不对。 */
 function allPacks(){return PACKS.concat([SAMPLE])}
-function packOf(f){for(const p of allPacks())if(p.files.indexOf(f)>=0)return p;return null}
+function packOf(f){
+  const p=allPacks().find(p=>p.files.includes(f));
+  /* 老精简版允许把线代、C 语言的分册当作独立课。保住已使用的文件课程键，
+     这样新配置不会把原来的节、勾选和对话藏到另一本书里。 */
+  if(p&&(p.key===LOCAL_KEY2||p.key===LOCAL_KEY3)
+      &&(COURSE===f||LS.g('sess.'+f,null))&&!LS.g('sess.'+p.key,null))return null;
+  return p||null;
+}
 function packByKey(k){for(const p of allPacks())if(p.key===k)return p;return null}
 
 /* ---------- 书城 ----------
@@ -2025,7 +2056,7 @@ const STORE_BOOKS=[
    about:'不是任何出版教材的摘录或改写，按 MIT 许可随仓库分发。'
         +'定位是「先看懂再做题」：每节先给直觉，再上定义，例题写思路而不只写步骤。',
    tags:['免费','原创','入门'], pre:'高中数学'},
-  /* ---- 即将上架：还没有正文，不参与「加入书架」，只在书城里占位 ---- */
+  /* 后续课程元数据保留，发布可读资源前不会生成书城卡片。 */
   {k:'__soon_exam', kind:'exam', state:'soon', eta:'12 月上旬', title:'期末冲刺 20 讲 · 高数上',
    sub:'按考点重组，不按章节顺序：一块考点一块讲，讲完立刻给题',
    about:'把上册拆成 20 个考点块：极限存在性、等价替换的边界、导数与单调性、中值定理证题、'
@@ -2049,8 +2080,7 @@ function storeBook(k){return STORE_BOOKS.filter(function(b){return b.k===k})[0]|
 /* ---------- 书的元数据外置 ----------
    书名、简介、进度、章清单原来全写死在这个文件里：写完一章要同时改 ORIGIN.files、
    STORE_BOOKS 里那段字符串拼接、还有 test_store 的断言，三处漏一处就前后对不上。
-   现在以 store/<书名>/book.json 为准，启动时读一次；读不到就退回上面写死的那份，
-   书城不会因此空掉。加一章＝放一个 md + 在 book.json 的 chapters 里加一行。 */
+   部署启用原创讲义时从 book.json 读取目录。只有清单和列出的章文件齐备才可加入。 */
 const BOOK_MANIFEST=ORIGIN.dir+'book.json';
 let MANIFEST=null;      /* 读到就留着：书城「看目录」要用章标题，不是文件名 */
 function fmtWan(n){
@@ -2093,23 +2123,70 @@ function applyManifest(m){
   }
   return true;
 }
-/* 超时兜底：book.json 与页面同源、正常情况下几十毫秒就回来；
-   卡住（离线、部署空档）也不能让首屏陪着等，1.5 秒后按兜底数据走。 */
-async function loadManifest(){
-  if(location.protocol==='file:')return false;
-  try{
-    const r=await Promise.race([
-      fetch(BOOK_MANIFEST,{cache:'no-store'}),
-      new Promise(function(_,rej){setTimeout(function(){rej(new Error('timeout'))},1500)})
-    ]);
-    if(!r||!r.ok)return false;
-    return applyManifest(await r.json());
-  }catch(e){return false}
+function bookFiles(p){
+  return p===ORIGIN&&MANIFEST?MANIFEST.chapters.map(c=>c.file):p.files;
 }
-/* 这本书在不在书架上：只看 IndexedDB 里有没有它的正文 */
+function bookUrl(p,f){return p.dir+encodeURIComponent(f)}
+async function readBookFile(p,f){
+  return siteRequest(bookUrl(p,f),async function(r){
+    const body=await r.text();
+    if(/^\s*(?:<!doctype html|<html\b)/i.test(body)||!parseFile(f,body).length)
+      throw new Error('没有可读章节');
+    return body;
+  });
+}
+async function checkBookFile(p,f){
+  try{
+    const valid=await siteRequest(bookUrl(p,f),r=>{
+      const type=r.headers?.get('content-type')||'';
+      if(/html/i.test(type)||r.headers?.get('content-length')==='0')throw new Error('没有教材正文');
+      return /text\/(plain|markdown|x-markdown)\b/i.test(type);
+    },'HEAD');
+    if(valid)return;
+  }catch(e){
+    if(!/^HTTP (405|501)$/.test(e.message))throw e;
+  }
+  await readBookFile(p,f);
+}
+async function checkBook(p){
+  if(p===ORIGIN){
+    const m=await siteRequest(BOOK_MANIFEST,r=>r.json());
+    if(!Array.isArray(m?.chapters)||!m.chapters.length||!m.chapters.every(c=>
+        c&&c.no&&typeof c.file==='string'&&/^[^/\\]+\.md$/i.test(c.file))||!applyManifest(m))
+      throw new Error('book.json 章节清单无效');
+  }
+  await Promise.all(bookFiles(p).map(async function(f){
+    try{await checkBookFile(p,f)}catch(e){throw new Error(f+'（'+e.message+'）')}
+  }));
+  publishedBooks.add(p.key);
+}
+function resourceNotice(){
+  const msg=[...packErrors.values()].join('；');
+  for(const id of ['bookProblems','storeProblems','videoProblems']){
+    $(id).textContent=msg?'资源包未能载入：'+msg+'。请检查部署文件或网络后刷新。':'';
+    $(id).hidden=!msg;
+  }
+}
+async function checkPacks(keys=site.enabledPacks){
+  await Promise.all(keys.map(async function(key){
+    const p=packByKey(key), v=VBUILTIN.find(b=>b.id===key);
+    try{
+      if(p)await checkBook(p);
+      else if(v){
+        const j=await siteRequest('video/'+encodeURIComponent(v.f),r=>r.json());
+        if(!Array.isArray(j?.items)||!j.items.length||!j.items.every(it=>it&&typeof it.t==='string'&&it.t.trim()))
+          throw new Error('网课 JSON 无有效课表');
+        publishedVideos.set(key,j);
+      }else throw new Error('未知资源包');
+      packErrors.delete(key);
+    }catch(e){publishedBooks.delete(key);publishedVideos.delete(key);packErrors.set(key,(p?.name||v?.name||key)+' — '+e.message)}
+  }));
+  applyLite();resourceNotice();renderStore();
+}
+/* 分册齐全才标整本已加入；部分分册仍在已有书架中可读。 */
 function onShelf(k){
   const p=packByKey(k);if(!p)return false;
-  return CH.some(function(c){return p.files.indexOf(c.file)>=0});
+  return bookFiles(p).every(f=>CH.some(c=>c.file===f));
 }
 let MS=LS.g(msKey(),null);
 if(MS===null){MS=LS.g('msgs',[]);LS.s(msKey(),MS);localStorage.removeItem(P+'msgs')}
@@ -2237,7 +2314,7 @@ function courseList(){
   const fs=[];CH.forEach(function(c){if(fs.indexOf(c.file)<0)fs.push(c.file)});
   const gs=[{k:'__free',f:[]}], locals=[];
   allPacks().forEach(function(p){
-    const l=fs.filter(function(f){return p.files.indexOf(f)>=0});
+    const l=fs.filter(f=>packOf(f)===p);
     if(l.length){gs.push({k:p.key,f:l});locals.push.apply(locals,l)}
   });
   fs.forEach(function(f){if(!packOf(f))gs.push({k:f,f:[f]})});
@@ -3124,80 +3201,39 @@ async function dropCourse(g){
   renderBook();renderCards&&renderCards();
   toast('已移出书架「'+cname(g.k)+'」');
 }
-/* 载入某个内置教材包（默认全部） */
+/* 先把一整包正文读好，再逐册走既有入库流程，避免缺章时留下半本书。 */
 async function autoLoad(btn,pk){
-  if(location.protocol==='file:'){toast('本地打开时无法自动读取，请用“导入 md”按钮');return}
-  const packs=pk?[pk]:PACKS;
-  const label=btn?btn.textContent:'';
+  const packs=pk?[pk]:allPacks().filter(p=>publishedBooks.has(p.key));
+  if(!packs.length||packs.some(p=>!publishedBooks.has(p.key))){
+    toast('本站暂无可载入的这个教材包，可导入自己的教材');return 0;
+  }
+  const label=btn?.textContent;
   if(btn){btn.disabled=true;btn.textContent='载入中…'}
-  let n=0,miss=0,dbfail=0;
-  /* 先探一册：这个站点到底带没带教材正文？
-     book/ 在 .gitignore 里，clone 下来和 GitHub Pages 上本来就没有；不探的话，
-     得把 45 个文件挨个抓一遍 404（串行两三秒）才发现，人会以为页面卡住了。
-     只有明确回 404/403 才认「没带」；探测本身出错就照常抓，不能因为探测失败把真教材漏掉。 */
-  let hasBook=true;
-  if(!pk){
-    try{
-      const probe=await fetch(PACKS[0].dir+encodeURIComponent(PACKS[0].files[0]),{method:'HEAD',cache:'no-store'});
-      if(probe.status===404||probe.status===403)hasBook=false;
-    }catch(e){}
-    if(!hasBook)miss++;    /* 记一笔「确实没有」，后面统一走回退示例那条路 */
-  }
-  if(hasBook)for(const p of packs){
-    for(const f of p.files){
-      let txt=null;
+  let n=0,last=null;
+  try{
+    for(const p of packs){
+      let texts;
+      const files=bookFiles(p);
       try{
-        /* no-store：部署那几分钟里可能被缓存住一个失败的响应，那样之后刷新多少次都还是空的 */
-        const r=await fetch(p.dir+encodeURIComponent(f),{cache:'no-store'});
-        if(!r.ok){miss++;continue}
-        txt=await r.text();
-      }catch(e){miss++;continue}
-      /* 取到了却存不下＝存储的问题，不是文件的问题，两者要分开说 */
-      try{await addFile(f,txt);n++}
-      catch(e){dbfail++;DBERR=DBERR||e}
-    }
-  }
-  /* 一份内置教材都没取到、且点的不是某个具体包 —— 这不是网络故障。
-     book/ 在 .gitignore 里（教材受版权保护，不进公开仓库），clone 下来本来就该是空的。
-     所以别弹「没取到、再试一次」，直接用随仓库附带的示例讲义顶上，
-     让人先看见「课程 → 分册 → 章节」长什么样。 */
-  let sample=!!(packs.length===1&&packs[0].sample&&n);
-  if(!n&&!dbfail&&!pk&&miss){
-    if(btn)btn.textContent='载入免费讲义…';
-    /* 两册都放进来：只给第一册的话，clone / 体验版点开只有一讲可学，
-       「内容供给」就还是空的。逐册 fetch，一册失败不影响另一册。 */
-    for(const f of SAMPLE.files){
+        texts=await Promise.all(files.map(async function(f){
+          try{return await readBookFile(p,f)}catch(e){throw new Error(f+'（'+e.message+'）')}
+        }));
+      }catch(e){
+        publishedBooks.delete(p.key);packErrors.set(p.key,p.name+' — '+e.message);
+        applyLite();resourceNotice();renderStore();continue;
+      }
       try{
-        const r=await fetch(SAMPLE.dir+encodeURIComponent(f),{cache:'no-store'});
-        if(r.ok){await addFile(f,await r.text());n++;sample=true}
-      }catch(e){}
+        for(let i=0;i<files.length;i++)await addFile(files[i],texts[i]);
+        n+=files.length;last=p;
+      }catch(e){DBERR=e;storeWarn(e,'教材库');toast('本地教材库无法保存，请检查存储空间');break}
     }
-  }
-  if(btn){btn.disabled=false;btn.textContent=label}
-  if(n){
-    /* 真教材到手了，说明刚才那份示例是「正撞上部署空档」时误判的兜底 —— 清掉，
-       别在课程栏里留一门用不上的「示例讲义」。只动教材，用户可能在示例课上
-       聊过的记录留着（教材删了课程就消失，记录不会再被看到，但也无害）。 */
-    if(!sample&&!LITE&&!pk){
-      const olds=await IDB.all();let drop=0;
-      for(const c of olds)if(SAMPLE.files.indexOf(c.file)>=0){await IDB.del(c.id);drop++}
-      if(drop){CH=await IDB.all();CH.sort(function(a,b){return natCmp(a.id,b.id)})}
-    }
-    renderBook();   /* 载完先自己重画一次。别指望 switchCourse —— 当前课程刚好就是最后一个包时它会提前 return，列表会一直是空的 */
-    /* pk 非空＝用户主动点了「免费讲义」，这时站点可能本来就带真教材，
-       不能再谎称「仓库不带教材正文」。只有自动兜底那条路才说这句。 */
-    toast(sample
-      ? (pk
-          ? '已载入 '+n+' 册自制免费讲义，进「教材」勾一节就能开课'
-          : '仓库不带教材正文，已放两册自制免费讲义；想换成自己的点「导入教材」')
-      : '已载入 '+n+' 个分册'+(packs.length>1?'（书城里的书全部加入书架）':''));
-    /* 从课程标签栏点「载入」时，自动切到刚载入的那门课 */
-    if(!sample&&btn&&!switchCourse(packs[packs.length-1].key))toast('到「教材」页勾选正在学的那一节');
-  }
-  else if(dbfail){storeWarn(DBERR,'教材库');toast('教材取回来了，但本地存储打不开、存不下');renderBook()}
-  else if(miss)toast('教材文件没取到（多半是网络抖了一下）。若这个站点确实带了教材，点「载入全部内置教材」再试一次；也可以用「导入教材」上传自己的 md / pdf / epub。');
-  else toast('内置教材已经都在了。');
-  return n;
+    if(n){
+      renderBook();
+      toast(pk?.sample?'已载入 '+n+' 册自制免费讲义，进「教材」勾一节就能开课':'已载入 '+n+' 个分册');
+      if(btn&&last)switchCourse(last.key);
+    }else if(!DBERR)toast('没有取到完整的教材包，请查看资源提示');
+    return n;
+  }finally{if(btn){btn.disabled=false;btn.textContent=label}}
 }
 /* ---------- 其他格式：PDF / EPUB ---------- */
 function loadScript(u){return new Promise(function(res,rej){
@@ -3267,10 +3303,7 @@ async function epubText(buf){
    「即将上架」的书没有正文，只用于告诉读者后面有什么，不参与「加入书架」。
    目录只列册名、不拉正文，先让人判断要不要，再决定加不加。 */
 function storeCards(){
-  return STORE_BOOKS.filter(function(b){
-    if(packByKey(b.k))return true;
-    return b.state==='soon'&&!LITE;   /* 体验版只看得到真能读的 */
-  });
+  return STORE_BOOKS.filter(b=>publishedBooks.has(b.k));
 }
 /* 品类筛选条。数量为 0 的品类照样显示但灰掉：让人知道以后会有，也点不进去。 */
 function renderStoreChips(cards){
@@ -3293,7 +3326,7 @@ function renderStoreChips(cards){
    真正想知道的是「这一章要花我多久」。 */
 function tocRows(p){
   const m=(p.key===ORIGIN_KEY&&MANIFEST)?MANIFEST:null;
-  return p.files.map(function(f,n){
+  return bookFiles(p).map(function(f,n){
     const c=m?(m.chapters||[]).filter(function(x){return x&&x.file===f})[0]:null;
     const meta=(c&&c.units)
       ?'<span class="tu">'+c.units+' 个单元'
@@ -3377,7 +3410,7 @@ async function storeAdd(btn){
     toast('已加入书架');
   }else{
     const t=storeBook(k);
-    toast('没取到这本书的正文：这个站点可能没带'+(t?'《'+t.title+'》':'这一本'));
+    toast(DBERR?'本地教材库未能保存这本书':'没取到这本书的正文：'+(t?t.title:k)+'，请查看资源提示');
     renderStore();
   }
 }
@@ -3459,19 +3492,25 @@ function renderBook(){
            +'<div style="margin-top:8px;color:#8A7327">'+esc((DBERR&&DBERR.message)||'存储不可用')+'</div>'
            +'<div style="margin:12px 0"><button class="sm pri" id="ldempty">再试一次</button></div>'
            +'<div>若反复如此：关掉其它打开本站的标签页，或检查浏览器是否禁用了本站的本地存储。</div>'
-          :(LITE
-            ?'<div>教材没取到。</div>'
+          :(!publishedBooks.size||LITE
+            ?'<div>书架暂无教材。</div>'
+              +([...packErrors.keys()].some(k=>packByKey(k))?'<button class="sm" id="ldempty">重新检查资源包</button>':'')
              +'<div style="margin-top:10px">点右上角「导入自己的书」，上传你自己的 md / pdf / epub 就能开始学。</div>'
             :'<div>还没有教材。</div>'
              +'<div style="margin:12px 0"><button class="sm pri" id="ldempty">全部加入书架</button></div>'
              +'<div>也可以点右上角「导入教材」，上传你自己的 md / pdf / epub。</div>')))) +'</div>';
     const eb=box.querySelector('#ldempty');
-    if(eb)eb.onclick=function(){ if(DBERR){DBERR=null;location.reload()} else autoLoad(eb) };
+    if(eb)eb.onclick=async function(){
+      if(DBERR){location.reload();return}
+      const retry=[...packErrors.keys()].filter(k=>packByKey(k));
+      if(retry.length)await checkPacks(retry);
+      if(publishedBooks.size)await autoLoad(eb);
+    };
   }
   /* 先按课程归组：课程 → 分册 → 章节，一眼看清「这是哪门课的哪一本」 */
   const groups=[],used={};
   allPacks().forEach(function(p){
-    const fs=names.filter(function(f){return p.files.indexOf(f)>=0});
+    const fs=names.filter(f=>packOf(f)===p);
     if(fs.length){groups.push({k:p.key,name:p.name,files:fs});fs.forEach(function(f){used[f]=1})}
   });
   names.forEach(function(f){if(!used[f])groups.push({k:f,name:noExt(f),files:[f]})});
@@ -3617,25 +3656,22 @@ const VBUILTIN=[
   {id:'__v_stm1', name:'STM32 入门教程2023 · 江协科技（50 讲）', f:'江协科技STM32入门教程2023版_网课包.json'},
   {id:'__v_stm2', name:'STM32 案例 HAL库重制 · 水手勇敢（48 讲）', f:'江协STM32案例HAL库重制_网课包.json'}
 ];
-/* 体验版不内置网课内容（想用仍可自己「导入网课包」） */
-if(LITE)VBUILTIN.length=0;
 function vCur(){const a=VS.filter(function(s){return s.id===VSET});return a.length?a[0]:null}
 async function vSeedBuiltin(existing){
   if(location.protocol==='file:')return 0;   /* 本地双击打开读不到同目录的 json，跳过 */
   let n=0;
   for(const b of VBUILTIN){
+    if(!publishedVideos.has(b.id))continue;
     const old=existing.filter(function(s){return s.id===b.id})[0];
     if(old&&old.ver===VPKGVER)continue;      /* 已是最新版，连网络都不走 */
     try{
-      const r=await fetch('video/'+encodeURIComponent(b.f));
-      if(!r.ok)continue;
-      const j=await r.json();
-      if(!j||!j.items||!j.items.length)continue;   /* 空包或格式不对就当没有 */
+      const j=publishedVideos.get(b.id);
+      const items=j.items.map(it=>({...it}));
       if(old&&Array.isArray(old.items)){     /* 换版本时把「看没看」按讲标题搬过去 */
         const m={};old.items.forEach(function(it){m[it.t]=it.st});
-        (j.items||[]).forEach(function(it){if(m[it.t]!==undefined)it.st=m[it.t]});
+        items.forEach(function(it){if(m[it.t]!==undefined)it.st=m[it.t]});
       }
-      await VDB.put({id:b.id,title:j.title||b.name,url:j.url||'',items:j.items||[],builtin:true,ver:VPKGVER});
+      await VDB.put({id:b.id,title:j.title||b.name,url:j.url||'',items:items,builtin:true,ver:VPKGVER});
       n++;
     }catch(e){}
   }
@@ -3644,7 +3680,7 @@ async function vSeedBuiltin(existing){
 async function vLoad(){
   const cur=await VDB.all()||[];
   const seeded=await vSeedBuiltin(cur);
-  VS=seeded?(await VDB.all()||[]):cur;
+  VS=(seeded?(await VDB.all()||[]):cur).filter(s=>!s.builtin||publishedVideos.has(s.id));
   VS.sort(function(a,b){return natCmp(a.id,b.id)});
   renderVSets();
   if(seeded)toast('已自动载入内置网课包');
@@ -3668,7 +3704,7 @@ function renderVSets(){
   }
   const st=$('vstat');if(st)st.textContent=VS.length?(VS.length+' 个合集 · 共 '+VS.reduce(function(n,s){return n+(s.items||[]).length},0)+' 讲'):'未导入';
   restoreVCtx();
-  saveVPos();
+  if(VS.length)saveVPos();
   renderVLec();
   showLec();
 }
@@ -3798,7 +3834,8 @@ function renderChips(){
    就回落到全局 who —— 也就是你之前选的那位，行为跟以前一模一样。 */
 function sessWho(id){
   const s=sessOf(id);
-  return (s&&s.who)||LS.g('who','cauchy');
+  const key=(s&&s.who)||LS.g('who','cauchy');
+  return pKeys().includes(key)?key:'cauchy';
 }
 /* ---------- 每一节记自己的「带进课堂的章节」----------
    和 s.who 完全同一套思路：节上有 ch 就用节的，没有才回落到课程级老勾选（CTX0）。
@@ -3980,7 +4017,7 @@ const RSHORT={
  aemeath:'先让你讲给她听，讲不出就陪你重飞',
  shorekeeper:'记得你上次卡在哪，从那儿接着走'
 };
-const PORDER=LITE?Object.keys(PERSONA).slice(0,3):Object.keys(PERSONA);
+const PORDER=Object.keys(PERSONA);
 let RSEL=[];
 
 function rHit(txt,kw){let c=0;const seen={};
@@ -5537,8 +5574,8 @@ onId('gostore',function(){goView('store')});
 onId('stpick',function(){$('file').click()});
 onId('staddall',async function(){
   const b=this,old=b.textContent;
-  const todo=STORE_BOOKS.filter(function(x){return packByKey(x.k)&&!onShelf(x.k)});
-  if(!todo.length){toast('书城里的书都已经在书架上了');return}
+  const todo=storeCards().filter(x=>!onShelf(x.k));
+  if(!todo.length){toast(storeCards().length?'书城里的书都已经在书架上了':'本站暂无可加入的教材包');return}
   b.disabled=true;let add=0;
   for(let i=0;i<todo.length;i++){
     b.textContent='加入中 '+(i+1)+'/'+todo.length+'…';
@@ -5589,13 +5626,13 @@ $('ldfree').onclick=async function(){
 };
 $('dlfree').onclick=async function(){
   const b=this,old=b.textContent;b.disabled=true;b.textContent='打包中…';
-  const parts=[];
-  for(const f of SAMPLE.files){
-    try{const r=await fetch(SAMPLE.dir+encodeURIComponent(f),{cache:'no-store'});
-      if(r.ok)parts.push(await r.text())}catch(e){}
-  }
-  b.disabled=false;b.textContent=old;
-  if(!parts.length){toast('讲义文件没取到（离线或站点未带示例目录）');return}
+  if(!publishedBooks.has(SAMPLE_KEY)){b.disabled=false;b.textContent=old;toast('本站未提供两册免费讲义');return}
+  let parts;
+  try{parts=await Promise.all(SAMPLE.files.map(f=>readBookFile(SAMPLE,f)))}
+  catch(e){
+    publishedBooks.delete(SAMPLE_KEY);packErrors.set(SAMPLE_KEY,SAMPLE.name+' — '+e.message);
+    applyLite();resourceNotice();renderStore();toast('讲义下载不完整，请查看资源提示');return;
+  }finally{b.disabled=false;b.textContent=old}
   dl('自制免费讲义_两册.md','# 自制免费讲义（两册）\n\n> 本站自编，非出版物摘录，MIT 许可，可自由复制、修改、分发。\n\n---\n\n'+parts.join('\n\n---\n\n'));
   toast('已下载 '+parts.length+' 册，可以直接转给同学');
 };
@@ -5744,34 +5781,38 @@ window.addEventListener('unhandledrejection',function(e){
 /* ---------- 启动 ---------- */
 /* 这里不要再加「要读教材才能画」的东西：此刻 CH 还是空的。
    renderChips 就因此搬到了下面 await IDB.all() 之后。 */
-/* 体验版：把「没内置那么多」的入口收起来 —— 教材页的「仅线代 / 仅 C 语言」、
-   导航里的「网课」。「导入教材 / 导入网课包」照旧留着，想自己加随时能加。 */
 function applyLite(){
-  if(!LITE)return;
-  /* 体验版没有真教材正文：book/ 在 .gitignore 里（教材受版权保护，不进公开仓库），
-     GitHub Pages 上那些 md 全是 404。界面给的是随仓库附带的自制免费讲义（SAMPLE），
-     所以这排「载入真教材」的按钮没有意义，收起；只留「导入教材」与「免费讲义 / 下载讲义」，
-     后两个在体验版正是能公开分发的内容入口，绝不能一起收掉。 */
-  ['reload','ldg','ldl','ldc'].forEach(function(id){const b=$(id);if(b)b.style.display='none'});
-  const nv=document.querySelector('[data-v="vid"]');if(nv)nv.style.display='none';
+  for(const [id,key] of [['ldg',LOCAL_KEY],['ldl',LOCAL_KEY2],['ldc',LOCAL_KEY3],
+                           ['ldfree',SAMPLE_KEY],['dlfree',SAMPLE_KEY]]){
+    $(id).style.display=publishedBooks.has(key)?'':'none';
+  }
+  $('reload').style.display=!LITE&&publishedBooks.size?'':'none';
+  const nav=document.querySelector('[data-v="vid"]');
+  if(nav)nav.style.display=LITE&&!VBUILTIN.some(v=>site.enabledPacks.includes(v.id))?'none':'';
 }
 /* applySessWho 顶替原来的 renderPs()：它内部就会 renderPs，还会按「当前这一节」把伙伴、
    系统提示词一起摆正 —— 否则刷新后节条停在第 3 节，伙伴却还是上次全局选的那位。 */
 initDrawer();   /* 手机：把 chrome 与课程树搬进抽屉；桌面（含 jsdom）一行不改 */
 applyLite();
-initPrefUI();
-applySessWho();renderModes();applyHabit();updTok();renderSym();syncSymToggle();renderTts();updTts();renderMic();renderVoiceName();renderShell();renderIdCard();migrateFreeChat();initChatSessions();renderChat();renderCourseTree();syncGuideHint();syncNavGroup(LS.g('view','lesson'));
-vLoad().catch(function(e){storeWarn(e,'网课库')});
-MS=MS.filter(function(m){return m&&m.c});
-reloadMsgs();
-if(MS.length)settleBottom();   /* 有记录：刷新后直接落回最后一次对话 */
-if(!MS.length){const e=$('sempty');if(e&&e.parentNode)e.parentNode.removeChild(e);
-  /* 体验版不带教材正文，开场白不能让人去点一个不存在的按钮 */
-  const tkLine=LITE
-    ?'- **教材**：演示版自带两册自制免费讲义（极限与导数入门、导数与微分精讲），进「教材」点「免费讲义」载入、勾一节就能开课；这两册可自由下载转给同学，想用完整教材就点「导入教材」上传自己的 md / pdf / epub'
-    :'- **教材**：进「教材」勾选正在学的那一节；站点没带教材正文时会自动放一份示例讲义兜底，也可以用「导入教材」换成自己的 md / txt / pdf / epub';
-  addMsg('assistant',(proxyOn()?'已连上课堂代理，不用自己填 API Key，直接开课。':'先到「设置」（侧栏「生态」）填一个模型接口并保存，就能开课。\n\n- **免费**：智谱 GLM 的 `glm-4-flash` 永久免费，注册另送 2000 万 token')+'\n'+tkLine+'\n- **选课配置**：点课堂上的「开课设置」，一屏选好伙伴 / 节奏 / 模式；**模式**决定“这一轮干什么”——想被考就切「陪练出题」，做完题想查错就切「批改我的解答」\n- **开场**：回到这里点「开始今天的一课」\n\n默认不带整本书进上下文——按需勾选最省 token。')}
-(async function(){
+const siteReady=(async function(){
+  site=await loadSiteConfig();
+  LITE=site.edition==='lite';
+  renderRout();
+  if(LS.g('proxy',null)===null&&!PX.invite){
+    PX.url=site.proxyBaseUrl;$('pxurl').value=PX.url;
+  }
+  const inventory=checkPacks();
+  applyLite();
+  initPrefUI();
+  applySessWho();renderModes();applyHabit();updTok();renderSym();syncSymToggle();renderTts();updTts();renderMic();renderVoiceName();renderShell();renderIdCard();migrateFreeChat();initChatSessions();renderChat();renderCourseTree();syncGuideHint();syncNavGroup(LS.g('view','lesson'));
+  const videosReady=inventory.then(vLoad).catch(function(e){storeWarn(e,'网课库')});
+  MS=MS.filter(function(m){return m&&m.c});
+  reloadMsgs();
+  if(MS.length)settleBottom();   /* 有记录：刷新后直接落回最后一次对话 */
+  if(!MS.length){const e=$('sempty');if(e&&e.parentNode)e.parentNode.removeChild(e);
+    /* 体验版不带教材正文，开场白不能让人去点一个不存在的按钮 */
+    const tkLine='- **教材**：进「书城」查看本站提供的教材，或点「导入教材」上传自己的 md / txt / pdf / epub；在书架勾选一节就能开课。';
+    addMsg('assistant',(proxyOn()?'已连上课堂代理，不用自己填 API Key，直接开课。':'先到「设置」（侧栏「生态」）填一个模型接口并保存，就能开课。\n\n- **免费**：智谱 GLM 的 `glm-4-flash` 永久免费，注册另送 2000 万 token')+'\n'+tkLine+'\n- **选课配置**：点课堂上的「开课设置」，一屏选好伙伴 / 节奏 / 模式；**模式**决定“这一轮干什么”——想被考就切「陪练出题」，做完题想查错就切「批改我的解答」\n- **开场**：回到这里点「开始今天的一课」\n\n默认不带整本书进上下文——按需勾选最省 token。')}
   let err=null;
   /* 教材库打不开（存储被禁 / 库坏了 / 被别的标签页占着）不能连累整页：
      后面所有渲染都排在这句后面，一旦 await 抛出，课程标签栏、节条、教材目录就全都不画了——
@@ -5779,9 +5820,7 @@ if(!MS.length){const e=$('sempty');if(e&&e.parentNode)e.parentNode.removeChild(e
   try{ CH=await IDB.all();CH.sort(function(a,b){return natCmp(a.id,b.id)}) }
   catch(e){ err=e;CH=[];storeWarn(e,'教材库') }
   renderChips();          /* 等教材读出来再画：勾选章节的 chip 要显示章节标题，不是原始 id */
-  /* 书的元数据先就位，再决定画哪一页：用户上次停在书城时，goView 会当场渲染卡片，
-     晚一步读 book.json 就会先闪一版旧书名旧进度。读不到就用写死的兜底，不拦启动。 */
-  await loadManifest();
+  /* 先恢复本地界面，网络检查完成后再显示可加入的书。 */
   const rv=LS.g('view','lesson');
   /* 新的一节还没聊过：先把开课向导摆出来，一屏选完再进课堂。
      放在教材抓取之前、try 之外：断网 / 部署空档时也要留着这个入口，
@@ -5795,18 +5834,17 @@ if(!MS.length){const e=$('sempty');if(e&&e.parentNode)e.parentNode.removeChild(e
     if(rv!=='lesson'&&rv!=='set'&&$('v-'+rv))goView(rv);
     const had=COURSE;                      /* updateCourses 可能回落，先把原课程记下来 */
     renderBook();
-    /* 体验版不去抓真教材：book/ 不在公开仓库里，那 9 个文件必然 404。
-       直接载示例讲义，省掉 9 次白请求和两轮等待。 */
+    await inventory;
     if(!err&&!CH.length&&location.protocol!=='file:'){
-      const got=LITE?await autoLoad(null,SAMPLE):await autoLoad(null);
-      /* 隔一会儿再补一次，两种情况：
-         ① 一无所获 —— 多半是正撞上部署空档（沙盒在重启）或网络抖了一下；
-         ② 只载到示例 —— 可能是这个仓库本来就不带教材，也可能同样是部署空档。
-            是后者的话这一轮能把真教材补上，示例会被自动清掉。
-         !CH.length 是硬门：这 1.5 秒里用户可能已经在书城点了「加入书架」，
-         那一本得留着，不能被这次补抓覆盖成「全部内置教材」。 */
-      if(!LITE&&!CH.length&&(!got||COURSE===SAMPLE_KEY)){
-        await new Promise(function(r){setTimeout(r,1500)});await autoLoad(null)
+      if(!LITE&&!publishedBooks.size&&site.enabledPacks.some(k=>packByKey(k))){
+        await new Promise(resolve=>setTimeout(resolve,1500));
+        if(!CH.length)await checkPacks([...packErrors.keys()].filter(k=>packByKey(k)));
+      }
+      /* 公开版首访仍从两册示例开课；其余已发布教材可在书城加入。 */
+      if(!CH.length){
+        const books=PACKS.filter(p=>publishedBooks.has(p.key));
+        if(publishedBooks.has(SAMPLE_KEY)&&(LITE||!books.length))await autoLoad(null,SAMPLE);
+        else for(const p of books)await autoLoad(null,p);
       }
       renderBook();
     }
@@ -5817,6 +5855,7 @@ if(!MS.length){const e=$('sempty');if(e&&e.parentNode)e.parentNode.removeChild(e
     }
   }catch(e2){ if(!err){err=e2;_errToast(e2&&(e2.message||e2))} }
   renderShell();
+  await videosReady;
 })();
 /* 公式库若是从备用源延迟加载成功的，加载完重画一遍，把之前裸着的 LaTeX 补上 */
 window.addEventListener('katexready',function(){

@@ -219,10 +219,10 @@ function boot(storage) {
     ok(!/摘自|引自|据.*教材第/.test(free), '正文没有「摘自某书」这类摘录声明');
     ok(ev('SAMPLE.files.length') === 2, '示例包纳入两册');
     ok(ev('packByKey("__sample").bk.indexOf("非出版物")>=0'), '课程教材名标注非出版物');
-    ok(src.indexOf('for(const f of SAMPLE.files)') >= 0, '回退载入会遍历两册，不是只取 files[0]');
+    ok(ev('bookFiles(SAMPLE).length') === 2, '载入范围包括两册讲义');
     ok(!!q('#ldfree') && !!q('#dlfree'), '教材页有「免费讲义」与「下载讲义」两个入口');
-    ok((src.match(/\['reload','ldg','ldl','ldc'\]/g) || []).length === 1, '体验版隐藏列表没把免费入口一起收掉');
-    ok(q('#ldfree').style.display !== 'none', '体验版之外免费入口可见');
+    ok(q('#ldfree').style.display === 'none' && q('#dlfree').style.display === 'none',
+      '资源不在线时隐藏载入和下载入口');
     const gi = fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8');
     ok(/!book\/示例\//.test(gi) && /book\/\*/.test(gi), '.gitignore 仍只放行示例目录，真教材正文不进公开仓库');
     const rd = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');

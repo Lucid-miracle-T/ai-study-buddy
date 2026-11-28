@@ -43,7 +43,7 @@ const dom = new JSDOM(html, {
   pretendToBeVisual: true,
   url: 'http://localhost/',
   virtualConsole: vc,
-  beforeParse(win) { installIDB(win); win.confirm = () => true; win.alert = () => {}; }
+  beforeParse(win) { require('./site-fixture')(win, 'full'); installIDB(win); win.confirm = () => true; win.alert = () => {}; }
 });
 const w = dom.window;
 

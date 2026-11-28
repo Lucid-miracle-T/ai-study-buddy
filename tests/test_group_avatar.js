@@ -68,6 +68,7 @@ function boot(opts) {
     url: opts.url || 'https://x.test/',
     runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(win) {
+      win.TextDecoder = TextDecoder; // jsdom 需要显式提供浏览器的 SSE 文本解码器
       installIDB(win);
       if (opts.width !== undefined) {
         Object.defineProperty(win, 'innerWidth', { value: opts.width, configurable: true, writable: true });
@@ -78,6 +79,7 @@ function boot(opts) {
         return Promise.reject(new Error('测试不联网'));
       };
       win.URL.createObjectURL = () => 'blob:x'; win.URL.revokeObjectURL = () => {};
+      require('./site-fixture')(win, opts.edition || 'full');
       Object.keys(opts.storage || {}).forEach(k => win.localStorage.setItem(k, opts.storage[k]));
     }
   });
@@ -297,7 +299,7 @@ function boot(opts) {
     ok(A.wnd.eval('chatStarted()') === true, '迁移进来的老记录算开过场，不会被选人界面挡住历史');
     ok(A.errs.length === 0, '迁移没有 JS 异常：' + A.errs.join(' | '));
 
-    const B = boot({ width: 390, url: 'https://demo.github.io/' });
+    const B = boot({ width: 390, edition: 'lite', url: 'https://demo.github.io/' });
     await wait(850);
     const bd = B.wnd.document;
     ok(B.wnd.eval('LITE') === true, 'github.io 判定为体验版');

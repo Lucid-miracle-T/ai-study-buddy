@@ -88,6 +88,7 @@ const DONE = 'data: [DONE]\n\n';
   const dom = new JSDOM(html, {
     url: 'https://x.test/', runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(win) {
+      win.TextDecoder = TextDecoder; // jsdom 需要显式提供浏览器的 SSE 文本解码器
       installIDB(win);
       win.confirm = () => true; win.alert = () => {};
       win.fetch = () => Promise.resolve({

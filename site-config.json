@@ -1,0 +1,5 @@
+{
+  "edition": "lite",
+  "enabledPacks": ["__sample", "__origin"],
+  "proxyBaseUrl": ""
+}

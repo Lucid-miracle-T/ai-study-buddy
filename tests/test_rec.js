@@ -61,6 +61,7 @@ function installIDB(win) {
         ok: true, status: 200, statusText: 'OK', json: async () => ({}),
         body: { getReader() { return { read() { return new Promise(() => {}) } } } }
       });
+      require('./site-fixture')(win, 'full');
       win.URL.createObjectURL = () => 'blob:x'; win.URL.revokeObjectURL = () => {};
     }
   });

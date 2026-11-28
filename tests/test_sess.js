@@ -87,6 +87,7 @@ const seg = t => 'data: {"choices":[{"delta":{"content":' + JSON.stringify(t) + 
   const dom = new JSDOM(html, {
     url: 'https://x.test/', runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(win) {
+      win.TextDecoder = TextDecoder; // jsdom 需要显式提供浏览器的 SSE 文本解码器
       installIDB(win);
       win.confirm = () => true; win.alert = () => {};
       /* 升级前的老数据：消息与闪卡都没有 s 字段，也没有 sess. 键 */

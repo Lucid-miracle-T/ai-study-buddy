@@ -1,18 +1,10 @@
-/* 真浏览器验证「GitHub Pages 体验版」
-   为什么必须真浏览器：要确认的是「按域名切换后，界面上到底少了什么、有没有挤坏」——
-   jsdom 没有布局引擎，量不出按钮的可视性和导航条宽度。
-
-   前置：
-     python -m http.server 8902 --bind 127.0.0.1
-     msedge --headless=new --remote-debugging-port=9231 --remote-allow-origins=* \
-            --host-resolver-rules="MAP lite.github.io 127.0.0.1"
-   （关键就是那条 host-resolver-rules：让 lite.github.io 解析到本机，
-     这样 location.hostname 真的是 github.io，LITE 才会被判为真。）
-
-   用法：node scripts/probe_lite.mjs */
+/* 在两个本地静态站点上检查配置、发布资源与导航显示。
+   启动 Edge 远程调试端口 9231，以 PROBE_LITE、PROBE_FULL 指定页面 URL。
+   要比较版本，请在两个站点分别提供 lite、full 的 site-config.json；
+   两站都使用仓库默认配置时，预期都是 lite。 */
 const PORT = process.env.PROBE_PORT || 9231;
-const LITE_URL = process.env.PROBE_LITE || 'http://lite.github.io:8902/index.html';
-const FULL_URL = process.env.PROBE_FULL || 'http://127.0.0.1:8902/index.html';
+const LITE_URL = process.env.PROBE_LITE || 'http://127.0.0.1:8902/index.html';
+const FULL_URL = process.env.PROBE_FULL || LITE_URL;
 
 const fs = await import('fs');
 const os = await import('os');
@@ -44,7 +36,7 @@ async function open(url, vw, vh, mobile) {
   await send('Page.navigate', { url: bust });
   /* Page.reload/navigate 之后立刻 evaluate 会撞上上下文切换，必须轮询等脚本就位 */
   for (let i = 0; i < 60; i++) { await sleep(250); if (await ev('typeof LITE!=="undefined"') === true) break }
-  await sleep(3500);   /* 等内置教材自动载入（体验版一本 / 完整版三本） */
+  await ev('siteReady.then(()=>true)');
   return { ev, shot, errs, close: () => ws.close() };
 }
 
@@ -59,9 +51,9 @@ const DUMP = `(function(){
   var ctabs=ctEl?[].slice.call(ctEl.children).map(function(t){return t.textContent.trim()}):['(#ctabs 不存在)'];
   return JSON.stringify({
     域名:location.hostname, LITE:LITE,
-    教材包:PACKS.map(function(p){return p.name}),
+    教材包:storeCards().map(function(b){return b.title}),
     伙伴:pKeys(),
-    内置网课:VBUILTIN.length,
+    内置网课:publishedVideos.size,
     导航:navs,
     伙伴气泡:document.querySelectorAll('#pbox .pill').length,
     载入按钮文案:(document.querySelector('#reload')||{}).textContent,
@@ -80,7 +72,7 @@ const BOOKPROBE = `(function(){
     仅高数:info('#ldg'), 仅线代:info('#ldl'), 仅C:info('#ldc'),
     载入:info('#reload'), 导入教材:info('#pickfile'), 导入网课包:info('#vimp')},null,1)})()`;
 
-console.log('\n########## 1. 体验版（location.hostname = lite.github.io）##########');
+console.log('\n########## 1. 第一个站点（PROBE_LITE）##########');
 const L = await open(LITE_URL, 1280, 900, false);
 /* 复用 user-data-dir 会把上次停留的视图带回来，这里显式切回「上课」页再截 */
 await L.ev(`document.querySelector('[data-v="lesson"]').click()`);
@@ -95,7 +87,7 @@ await L.shot(path.join(OUT, 'lite_book.png'));
 console.log('  JS 异常：' + (L.errs.length ? L.errs.join(' | ') : '无'));
 await L.close();
 
-console.log('\n########## 2. 完整版（location.hostname = 127.0.0.1）##########');
+console.log('\n########## 2. 第二个站点（PROBE_FULL）##########');
 const F = await open(FULL_URL, 1280, 900, false);
 console.log(await F.ev(DUMP));
 await F.shot(path.join(OUT, 'full_desktop.png'));

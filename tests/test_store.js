@@ -20,6 +20,7 @@ function installIDB(win) {
     open(n) {
       if (!m.has(n)) m.set(n, new Map());
       const s = m.get(n); const r = {};
+      if(n==='gxbook'&&!s.size)s.set('我的讲义.md#0',{id:'我的讲义.md#0',file:'我的讲义.md',level:1,title:'已导入',txt:'本地正文'});
       const db = {
         objectStoreNames: { contains: () => true }, createObjectStore() { return {} },
         transaction() {
@@ -57,9 +58,15 @@ function boot(opts) {
     beforeParse(win) {
       installIDB(win);
       win.confirm = () => true; win.alert = () => {}; win.open = () => null;
-      /* 默认断网：启动时不会自动载入任何一本，书城应当是「一本都没加入」的样子。
-         opts.fetch 用来单独给 book.json 供数据（书的元数据外置那一节要用）。 */
-      win.fetch = opts.fetch || (() => Promise.reject(new Error('测试不联网')));
+      /* 已有一本用户导入的讲义，空闲书城可单独验证加入操作。 */
+      win.fetch = (u,o) => {
+        if(o?.method==='HEAD')return Promise.resolve({ok:true,headers:new Headers({'content-type':'text/markdown'})});
+        if(opts.fetch)return opts.fetch(u,o);
+        if(String(u).endsWith('book.json'))return Promise.resolve({ok:true,json:async()=>JSON.parse(
+          fs.readFileSync(path.join(ROOT,u),'utf8'))});
+        return Promise.reject(new Error('测试未提供正文'));
+      };
+      require('./site-fixture')(win,'full',['__local','__local2','__local3','__sample','__origin']);
       win.URL.createObjectURL = () => 'blob:x'; win.URL.revokeObjectURL = () => {};
     }
   });
@@ -104,7 +111,7 @@ function online(win) {
     const q = s => d.querySelector(s), qa = s => [...d.querySelectorAll(s)];
     ok(d.body.dataset.view === 'store', '切到书城');
     const cards = qa('#stlist .stcard');
-    ok(cards.length === 8, '八张卡片：三本教材 + 原创讲义 + 两册免费讲义 + 三本即将上架（实际 ' + cards.length + '）');
+    ok(cards.length === 5, '五张卡片：三本教材 + 原创讲义 + 两册免费讲义（实际 ' + cards.length + '）');
     const c0 = cards[0];
     ok(!!c0.querySelector('.stt') && !!c0.querySelector('.stsub'), '卡片有书名和一句定位');
     ok(!!c0.querySelector('.stmeta') && /册/.test(c0.querySelector('.stmeta').textContent), '卡片标了体量（几册）');
@@ -129,23 +136,22 @@ function online(win) {
     ok(chips().length === 7, '筛选条是「全部 + 六个品类」（实际 ' + chips().length + '）');
     ok(names.some(t => /考前突击/.test(t)) && names.some(t => /考研拔高/.test(t)),
       '品类含「考前突击」「考研拔高」：' + names.join(' / '));
-    ok(/^全部 8/.test(names[0]), '「全部」带总数：' + names[0]);
+    ok(/^全部 5/.test(names[0]), '「全部」带总数：' + names[0]);
     const zero = chips().filter(c => c.disabled);
-    ok(zero.length === 1 && /题库 0/.test(zero[0].textContent),
+    ok(zero.length === 4 && zero.some(c=>/题库 0/.test(c.textContent)),
       '题库 0 本：显示但禁用，点不进空品类（实际 ' + zero.length + ' 个禁用）');
-    ok(qa('#stlist .sttags .sk').length === 8, '每张卡都标了品类（实际 ' + qa('#stlist .sttags .sk').length + '）');
+    ok(qa('#stlist .sttags .sk').length === 5, '每张卡都标了品类（实际 ' + qa('#stlist .sttags .sk').length + '）');
     ok(qa('#stlist .ststate.ser').length === 1 && /连载中 · 2\/7 章/.test(q('#stlist .ststate.ser').textContent),
       '原创讲义标「连载中 · 2/7 章」：' + (q('#stlist .ststate.ser') ? q('#stlist .ststate.ser').textContent : '无'));
-    ok(qa('#stlist .stcard.soon').length === 3, '三本即将上架（实际 ' + qa('#stlist .stcard.soon').length + '）');
-    ok(qa('#stlist .stcard.soon button[disabled]').length === 3, '即将上架的书按钮禁用');
-    ok(qa('#stlist .stcard.soon .sttocb').length === 0, '没有正文的书不显示「看目录」');
-    ok(qa('#stlist .stcard.soon .stadd').length === 0, '没有正文的书不显示「加入书架」');
-    chips().filter(c => /考研拔高/.test(c.textContent))[0].click();
-    ok(qa('#stlist .stcard').length === 1, '筛「考研拔高」只剩 1 张（实际 ' + qa('#stlist .stcard').length + '）');
-    ok(qa('#stlist .stcard.soon').length === 1, '留下的正是即将上架那张');
-    ok(chips().filter(c => c.classList.contains('on'))[0].textContent.indexOf('考研拔高') >= 0, '选中的 chip 高亮');
+    ok(qa('#stlist .stcard.soon').length === 0, '未发布的预告无卡片');
+    const exam=chips().find(c=>/考研拔高/.test(c.textContent));
+    ok(exam.disabled,'没有可读考研书，该品类不可选');
+    const self=chips().find(c=>c.dataset.k==='self');
+    self.click();
+    ok(qa('#stlist .stcard').length === 2 && self.dataset.k===q('#stkbar .on').dataset.k,
+      '原创筛选显示两种已发布讲义并高亮');
     chips()[0].click();
-    ok(qa('#stlist .stcard').length === 8, '点回「全部」恢复 8 张');
+    ok(qa('#stlist .stcard').length === 5, '点回「全部」恢复 5 张');
   }
 
   /* ============ 3. 看目录 ============ */

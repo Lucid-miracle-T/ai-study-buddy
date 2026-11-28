@@ -65,6 +65,7 @@ const dom = new JSDOM(html, {
   beforeParse(win) {
     installIDB(win);
     installFetch(win);
+    require('./site-fixture')(win, 'full', ['__v_c','__v_stm1','__v_stm2']);
     win.confirm = () => true; win.alert = () => {};
     win.open = () => null;
   }
@@ -124,7 +125,7 @@ const ok = (c, m) => { log((c ? '✓ ' : '✗ ') + m); if (!c) errors.push(m); }
   await ev('(async function(){const all=await VDB.all();for(const s of all){s.ver="0";await VDB.put(s)}})()');
   await wait(60);
   await ev('vLoad()'); await wait(300);
-  ok(fetchCount > before2, '版本过期就重新拉取（新增 ' + (fetchCount - before2) + ' 次）');
+  ok(fetchCount === before2, '从本次启动已验证的资源重建旧版本，不重复下载');
   ok(ev('(vCur().items[0]||{}).st') === 2, '重新拉取后「已看」状态没丢（按讲标题搬过去）');
   ok(ev('(vCur().ver)') === ev('VPKGVER'), '版本号刷新成当前值，实际 ' + ev('(vCur().ver)'));
 
