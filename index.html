@@ -1728,7 +1728,11 @@ const P='gx.';
 const GX_SYNC=(function(){
   const REV='gx.sync.rev', PENDING='gx.sync.pending.';
   const native={set:Storage.prototype.setItem,remove:Storage.prototype.removeItem};
-  let internal=0, patched=false;
+  let internal=0, patched=false, failure='';
+  function syncError(reason){
+    const error=new Error('本地数据同步状态无法确认');
+    error.name='GXSyncUnavailable';error.reason=reason;return error;
+  }
   function rawSet(k,v){internal++;try{return native.set.call(localStorage,k,v)}finally{internal--}}
   function rawRemove(k){internal++;try{return native.remove.call(localStorage,k)}finally{internal--}}
   function rawClear(){
@@ -1746,40 +1750,48 @@ const GX_SYNC=(function(){
   function mark(){
     const t=token(),k=PENDING+t;
     try{rawSet(k,JSON.stringify({at:Date.now()}));return {t,k}}
-    catch(e){return {t:null,k:null,error:e}}
+    catch(e){failure='pending-write';return {t:null,k:null,error:syncError('pending-write')}
+    }
   }
   function finish(marked){
-    if(!marked.k)return;
+    if(!marked.k)throw marked.error||syncError('pending-write');
     try{
       rawSet(REV,JSON.stringify({token:marked.t,at:Date.now()}));
       rawRemove(marked.k);
-    }catch(e){/* the data write already completed; exporter will report the marker failure */}
+    }catch(e){failure='revision-write';throw syncError('revision-write')}
   }
   function write(fn){
     const marked=mark();
+    if(!marked.k)throw marked.error;
     try{return fn()}
     finally{finish(marked)}
   }
   function writeAsync(fn){
     const marked=mark();
+    if(!marked.k)return Promise.reject(marked.error);
     return Promise.resolve().then(fn).finally(function(){finish(marked)});
   }
   function active(){
     const out=[];
+    const stale=[];
     try{
       for(let i=0;i<localStorage.length;i++){
         const k=localStorage.key(i);
         if(!k||k.indexOf(PENDING)!==0)continue;
         let item=null;try{item=JSON.parse(localStorage.getItem(k)||'null')}catch(e){}
-        if(item&&typeof item.at==='number'&&Date.now()-item.at<120000)out.push(k);
+        if(item&&typeof item.at==='number'){
+          out.push(k);
+          if(Date.now()-item.at>=120000)stale.push(k);
+        }
       }
     }catch(e){out.push('storage-error')}
-    return out;
+    return {pending:out,stalePending:stale};
   }
   function snapshot(){
     let revision='';
     try{revision=localStorage.getItem(REV)||''}catch(e){revision='storage-error'}
-    return {revision,pending:active()};
+    const markers=active();
+    return {revision,pending:markers.pending,stalePending:markers.stalePending,failure};
   }
   function patch(){
     if(patched||typeof Storage==='undefined')return;

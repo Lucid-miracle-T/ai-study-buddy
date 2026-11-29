@@ -117,6 +117,39 @@
     return 'readFailed';
   }
 
+  function redactKeyName(key) {
+    const safe=String(key).replace(/[^a-zA-Z0-9_.-]/g,'_');
+    return safe.length<=7?safe.slice(0,2)+'…'+safe.slice(-2):safe.slice(0,3)+'…'+safe.slice(-4);
+  }
+
+  // Canonical JSON used by both hashes. Object keys are sorted recursively,
+  // while array order remains the order stored by the application.
+  function canonicalJson(value, ancestors=new Set()) {
+    if (value===null) return 'null';
+    if (typeof value==='string') return JSON.stringify(value);
+    if (typeof value==='boolean') return value?'true':'false';
+    if (typeof value==='number') {
+      if (!Number.isFinite(value)) throw new TypeError('Unsupported JSON number');
+      return Object.is(value,-0)?'0':JSON.stringify(value);
+    }
+    if (typeof value!=='object' || ancestors.has(value)) throw new TypeError('Unsupported JSON value');
+    const proto=Object.getPrototypeOf(value);
+    if (!Array.isArray(value) && proto!==Object.prototype && proto!==null) {
+      throw new TypeError('Unsupported JSON object');
+    }
+    ancestors.add(value);
+    try {
+      if (Array.isArray(value)) return '['+value.map(item=>canonicalJson(item,ancestors)).join(',')+']';
+      return '{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonicalJson(value[key],ancestors)).join(',')+'}';
+    } finally { ancestors.delete(value); }
+  }
+
+  async function sha256Canonical(value) {
+    const bytes=new TextEncoder().encode(canonicalJson(value));
+    const digest=await crypto.subtle.digest('SHA-256',bytes);
+    return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+  }
+
   function coordinationSnapshot() {
     if (window.GX_SYNC && typeof window.GX_SYNC.snapshot === 'function') return window.GX_SYNC.snapshot();
     let revision=''; const pending=[];
@@ -127,25 +160,30 @@
         if (key && key.indexOf('gx.sync.pending.')===0) pending.push(key);
       }
     } catch (_) { revision='storage-error'; pending.push('storage-error'); }
-    return {revision,pending};
+    return {revision,pending,stalePending:[],failure:''};
   }
 
   function coordinationChanged(before, after) {
     return before.revision!==after.revision
       || before.pending.length!==after.pending.length
       || before.pending.some(key => after.pending.indexOf(key)<0)
-      || after.pending.length>0;
+      || after.pending.length>0
+      || (before.stalePending&&before.stalePending.length>0)
+      || (after.stalePending&&after.stalePending.length>0)
+      || before.failure||after.failure;
   }
 
-  function consistencyError() {
+  function consistencyError(reason='changed') {
     const error=new Error('本地数据在导出期间发生变化');
     error.name='ExportConsistencyError';
+    error.reason=reason;
     return error;
   }
 
   function readStorage(report) {
     const rows = [];
     let skippedKeys = 0;
+    const unknownKeys = [];
     let credentialKeys = 0;
     let damagedRecords = 0;
     let reason;
@@ -168,7 +206,7 @@
           continue;
         }
         if (!storageKeyAllowed(key)) {
-          if (key.startsWith('gx.')) skippedKeys++;
+          if (key.startsWith('gx.')) { skippedKeys++; unknownKeys.push(redactKeyName(key)); }
           continue;
         }
         const raw = storage.getItem(key);
@@ -198,7 +236,7 @@
       reason = errorCode(error);
     }
     const status = reason && !rows.length ? 'unreadable' : reason || damagedRecords ? 'partial' : 'complete';
-    const coverage = { status, skippedKeys, credentialKeys, damagedRecords };
+    const coverage = { status, skippedKeys, unknownKeys, credentialKeys, damagedRecords };
     if (reason) coverage.reason = reason;
     return { coverage, rows: status === 'complete' || rows.length ? rows : undefined };
   }
@@ -342,7 +380,7 @@
 
   async function collect() {
     const before=coordinationSnapshot();
-    if (before.pending.length) throw consistencyError();
+    if (before.pending.length||before.stalePending?.length||before.failure) throw consistencyError('syncUnavailable');
     const report = { secrets: new Set(), removedFields: 0, removedConfigFields: 0 };
     const local = readStorage(report);
     const [bookSource, videoSource] = await Promise.all([
@@ -366,19 +404,23 @@
     if (books.rows) data.bookChapters = books.rows;
     if (videos.rows) data.videoCollections = videos.rows;
     const after=coordinationSnapshot();
-    if (coordinationChanged(before,after)) throw consistencyError();
+    if (coordinationChanged(before,after)) throw consistencyError(
+      after.stalePending?.length||after.failure?'syncUnavailable':'changed');
     return { coverage, data, counts: countData(data), suspicious: hasSuspiciousContent(data, report.secrets), coordination: after };
   }
 
   async function prepareFile(snapshot) {
-    const dataJson = JSON.stringify(snapshot.data);
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(dataJson));
-    const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    const dataJson = canonicalJson(snapshot.data);
+    const dataHash = await sha256Canonical(snapshot.data);
     const metadata = {
-      app: 'ai-study-buddy', formatVersion: 1, dataSchemaVersion: 1,
+      app: 'ai-study-buddy', formatVersion: 2, dataSchemaVersion: 1,
       backupId: crypto.randomUUID(), createdAt: new Date().toISOString(), coverage: snapshot.coverage
     };
-    const integrity = { algorithm: 'SHA-256', scope: 'data', hash, counts: snapshot.counts };
+    const manifest = { ...metadata, counts: snapshot.counts, dataHash,
+      canonicalization: 'recursive-key-sorted-json-v1' };
+    const manifestHash = await sha256Canonical(manifest);
+    const integrity = { algorithm: 'SHA-256', canonicalization: manifest.canonicalization,
+      dataHash, manifestHash, counts: snapshot.counts };
     const blob = new Blob([JSON.stringify(metadata).slice(0, -1), ',"data":', dataJson,
       ',"integrity":', JSON.stringify(integrity), '}\n'], { type: 'application/json;charset=utf-8' });
     return { blob, filename: 'ai-study-buddy-' + metadata.backupId + '.json' };
@@ -393,7 +435,7 @@
     databaseMissing: '原数据库不存在', storeMissing: '原数据表不存在',
     quotaExceeded: '存储配额异常', accessDenied: '浏览器禁止读取',
     timeout: '读取超时', blocked: '读取被其他页面阻塞', readFailed: '读取失败',
-    changed: '读取期间本地数据发生变化'
+    changed: '读取期间本地数据发生变化', syncUnavailable: '同步状态无法确认'
   };
   const sourceLabels = { localStorage: '学习记录与设置', bookChapters: '教材章节', videoCollections: '网课合集' };
   const panel = document.getElementById('full-export-panel');
@@ -431,6 +473,9 @@
     if (coverage.localStorage.skippedKeys) {
       notes.push('跳过 ' + coverage.localStorage.skippedKeys + ' 个不在导出白名单中的本地数据项。');
     }
+    if (coverage.localStorage.unknownKeys?.length) {
+      notes.push('未纳入白名单的键（已脱敏）：' + coverage.localStorage.unknownKeys.join('、') + '。');
+    }
     if (coverage.excluded.credentialFields || coverage.excluded.otherServiceConfigFields || coverage.localStorage.credentialKeys) {
       notes.push('已排除凭证字段和连接配置，仅保留服务商与模型偏好。');
     }
@@ -464,7 +509,9 @@
         download.hidden = false;
       }
     } catch (error) {
-      if (current === run) status.textContent = errorCode(error)==='changed'
+      if (current === run) status.textContent = error.reason==='syncUnavailable'
+        ? '同步状态无法确认，未生成预览。请关闭其他标签页后刷新。'
+        : errorCode(error)==='changed'
         ? '数据在读取期间发生变化，未生成预览。请重新开始导出。'
         : '导出读取失败：' + reasons[errorCode(error)] + '。请重试。';
     }
@@ -486,16 +533,22 @@
     status.textContent = '正在校验数据并生成 JSON…';
     let url;
     try {
-      if (coordinationChanged(run.snapshot.coordination, coordinationSnapshot())) {
-        status.textContent = '预览已经过期，未生成备份。请重新开始导出。';
+      const beforeDownload=coordinationSnapshot();
+      if (coordinationChanged(run.snapshot.coordination, beforeDownload)) {
+        status.textContent = beforeDownload.stalePending?.length||beforeDownload.failure
+          ? '同步状态无法确认，未生成备份。请关闭其他标签页后刷新。'
+          : '预览已经过期，未生成备份。请重新开始导出。';
         download.hidden = true;
         current = undefined;
         return;
       }
       const file = await prepareFile(run.snapshot);
       if (current !== run) return;
-      if (coordinationChanged(run.snapshot.coordination, coordinationSnapshot())) {
-        status.textContent = '数据在生成文件期间发生变化，未生成备份。请重新开始导出。';
+      const afterHash=coordinationSnapshot();
+      if (coordinationChanged(run.snapshot.coordination, afterHash)) {
+        status.textContent = afterHash.stalePending?.length||afterHash.failure
+          ? '同步状态无法确认，未生成备份。请关闭其他标签页后刷新。'
+          : '数据在生成文件期间发生变化，未生成备份。请重新开始导出。';
         download.hidden = true;
         current = undefined;
         return;

@@ -245,6 +245,7 @@ node tests/test_vpacks.js        # 内置网课包：自动入库 / 版本升级
 node tests/test_lite.js          # 显式部署配置、子路径与根路径、缺失资源及安全回退
 node tests/test_site_config_regressions.js # 保留同名教材和关联记录，保留配置回退前的群聊成员
 node tests/test_sample.js        # 两册示例、首访加载、显式开启与手动加入
+node tests/test_backup_whitelist_audit.js # LS.g/LS.s、直接 localStorage、动态 gx.* 和 IndexedDB objectStore 白名单审计
 ```
 
 手动教材导入与完整数据导出的回归测试使用 Chromium 原生 IndexedDB。本地测试覆盖根路径与子路径，包含数据冲突、实际文件下载和故障注入。
@@ -280,9 +281,11 @@ node scripts/probe_scroll.mjs http://127.0.0.1:8899/index.html
 
 在「设置 → 数据 → 导出完整本地数据」查看预览，再下载 UTF-8 JSON。导出读取当前浏览器、当前站点 origin 中的数据，包含 Lite 界面隐藏但仍保存在本地的记录。文件不依赖站点域名或部署路径。旧版「从备份恢复」只接受旧版学习记录备份。
 
-文件标识为 `app: "ai-study-buddy"`，当前 `formatVersion` 与 `dataSchemaVersion` 都为 `1`。`backupId` 是每次导出的 UUID，`createdAt` 是 UTC 时间。`data.localStorage` 是白名单中的 `{key, value}` 数组，`data.bookChapters` 和 `data.videoCollections` 分别保存 `gxbook.ch` 和 `gxvid.vid` 的记录。记录保留 ID、集合顺序和内嵌图片数据。教材数按文件名去重，附件数按已保存的图片数据 URI 去重。群聊镜像与当前群日志相同时只计一次消息，两份原始记录都会保留。
+文件标识为 `app: "ai-study-buddy"`。当前 `formatVersion` 为 `2`，`dataSchemaVersion` 仍为 `1`。`backupId` 是每次导出的 UUID，`createdAt` 是 UTC 时间。`data.localStorage` 是白名单中的 `{key, value}` 数组，`data.bookChapters` 和 `data.videoCollections` 分别保存 `gxbook.ch` 和 `gxvid.vid` 的记录。记录保留 ID、集合顺序和内嵌图片数据。教材数按文件名去重，附件数按已保存的图片数据 URI 去重。群聊镜像与当前群日志相同时只计一次消息，两份原始记录都会保留。
 
-`coverage` 分别记录三类存储的读取结果。`complete` 表示完成读取，`partial` 表示只读到部分有效记录，`missing` 表示数据库或表缺失，`unreadable` 表示读取失败。`[]` 表示已完整检查且为空。对应的 `data` 字段缺失表示未获得可用数据，数量写为 `null`。`integrity.hash` 是文件内 `data` 对象的紧凑 JSON 文本按 UTF-8 计算的 SHA-256 小写十六进制值，`integrity.counts` 保存预览数量。校验使用浏览器 Web Crypto。导出模块会检查共享写入版本和每个标签页的进行中标记。预览读取期间或点击下载前发现变化时会废弃预览并且不生成文件。读取和下载仍然不构成跨 localStorage、gxbook.ch、gxvid.vid 的原子事务，其他标签页应避免在导出期间更新数据。
+`coverage` 分别记录三类存储的读取结果。`complete` 表示完成读取，`partial` 表示只读到部分有效记录，`missing` 表示数据库或表缺失，`unreadable` 表示读取失败。`[]` 表示已完整检查且为空。对应的 `data` 字段缺失表示未获得可用数据，数量写为 `null`。`coverage.localStorage.unknownKeys` 保存未知 `gx.*` 键的脱敏名称。`integrity.dataHash` 是 `canonicalJson(data)` 的 UTF-8 SHA-256。`canonicalJson` 会递归按键排序，保留数组顺序，处理 `null`、布尔值、有限数字和字符串，并拒绝循环、BigInt、函数、undefined、Symbol、Infinity、NaN、Date、Blob 等值。`integrity.manifestHash` 是以下 manifest 的 UTF-8 SHA-256：应用标识、格式版本、数据版本、backupId、createdAt、coverage、counts、dataHash 和规范化算法标识。两个哈希都不包含 `integrity` 自身。校验使用浏览器 Web Crypto。导出模块会检查共享写入版本和每个标签页的进行中标记。预览读取期间或点击下载前发现变化时会废弃预览并且不生成文件。读取和下载仍然不构成跨 localStorage、gxbook.ch、gxvid.vid 的原子事务，其他标签页应避免在导出期间更新数据。
+
+同步标记写入失败时，业务写入会失败关闭。revision 提交失败时，已完成的业务写入会留下 pending 标记，导出会失败关闭。超过 120 秒的 pending 仍按遗留同步状态处理，页面崩溃产生的遗留标记不会自动清除。旧版本页面没有这套标记，无法可靠追踪其写入，导出不会虚构已解决该限制。白名单审计测试位于 `tests/test_backup_whitelist_audit.js`，发现新的持久化键时会失败并指出缺失键。
 
 原始 PDF/EPUB 和视频源文件没有持久化，附件保留的是浏览器已保存的图片版本。旧版 `gx.meth` 会先以稳定 ID `legacy-method-v1` 归档到 `gx.meth.archive`，归档写入并读回确认成功后才删除旧键。归档失败会保留旧键。旧版 `gx.msgs` 只有在新键写入并读回一致后才删除，写入失败会保留原键。导出排除已知凭证字段和自定义连接配置，保留服务商与模型偏好。发现疑似凭证时暂停下载。自由文本、图片和任意新字段中的隐私信息仍需自行检查。JSON 文件包含学习记录和图片，未加密。
 

@@ -54,6 +54,41 @@ const inaccessibleBook = { id: '第1章 行列式.md#1', file: '第1章 行列�
 const videos = [{ id: '__v_stm1', builtin: true, ver: '1', title: '隐藏网课',
   url: 'https://example.test/learn', items: [{ t: '第二讲', st: 2 }, { t: '第一讲', st: 1, doc: '字幕' }] }];
 
+function canonicalJson(value, ancestors = new Set()) {
+  if (value === null) return 'null';
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new TypeError('unsupported number');
+    return Object.is(value, -0) ? '0' : JSON.stringify(value);
+  }
+  if (!value || typeof value !== 'object' || ancestors.has(value)) throw new TypeError('unsupported value');
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) return '[' + value.map(item => canonicalJson(item, ancestors)).join(',') + ']';
+    return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':'
+      + canonicalJson(value[key], ancestors)).join(',') + '}';
+  } finally { ancestors.delete(value); }
+}
+
+function hashCanonical(value) {
+  return createHash('sha256').update(canonicalJson(value), 'utf8').digest('hex');
+}
+
+function manifestOf(output) {
+  return {
+    app: output.app,
+    formatVersion: output.formatVersion,
+    dataSchemaVersion: output.dataSchemaVersion,
+    backupId: output.backupId,
+    createdAt: output.createdAt,
+    coverage: output.coverage,
+    counts: output.integrity.counts,
+    dataHash: output.integrity.dataHash,
+    canonicalization: output.integrity.canonicalization
+  };
+}
+
 async function setup(browser, base, withApp = true, initScript, autoDismissDialogs = false) {
   const [html, script] = await Promise.all([
     fs.readFile(path.join(project, 'index.html'), 'utf8'),
@@ -157,14 +192,15 @@ async function downloaded(page) {
   const raw = await fs.readFile(await event.path(), 'utf8');
   const output = JSON.parse(raw);
   assert.equal(output.app, 'ai-study-buddy');
-  assert.equal(output.formatVersion, 1);
+  assert.equal(output.formatVersion, 2);
   assert.equal(output.dataSchemaVersion, 1);
   assert.match(output.backupId, /^[\da-f-]{36}$/);
   assert.equal(event.suggestedFilename(), 'ai-study-buddy-' + output.backupId + '.json');
   assert.equal(new Date(output.createdAt).toISOString(), output.createdAt);
-  assert.equal(output.integrity.scope, 'data');
   assert.equal(output.integrity.algorithm, 'SHA-256');
-  assert.equal(output.integrity.hash, createHash('sha256').update(JSON.stringify(output.data), 'utf8').digest('hex'));
+  assert.equal(output.integrity.canonicalization, 'recursive-key-sorted-json-v1');
+  assert.equal(output.integrity.dataHash, hashCanonical(output.data));
+  assert.equal(output.integrity.manifestHash, hashCanonical(manifestOf(output)));
   await expectStatus(page, /已发起 JSON 下载/);
   return { output, raw };
 }
@@ -202,7 +238,7 @@ async function pathCase(browser, base) {
       groupChats: 1, videoCollections: 1, attachments: 2
     });
     assert.deepEqual(output.coverage.localStorage,
-      { status: 'complete', skippedKeys: 2, credentialKeys: 2, damagedRecords: 0 });
+      { status: 'complete', skippedKeys: 2, unknownKeys: ['gx.…sgs.', 'gx.…nown'], credentialKeys: 2, damagedRecords: 0 });
     for (const secret of [salt, 'legacy-secret-marker', 'proxy-secret-marker', 'nested-secret-marker',
       'unregistered-marker', 'invalid-prefix-marker', 'https://localhost/secret', 'https://proxy.test']) {
       assert.equal(raw.includes(secret), false);
@@ -261,7 +297,8 @@ async function damagedAndLarge(browser) {
     const records = Array.from({ length: 12 }, (_, i) => ({
       id: 'large#' + String(i).padStart(2, '0'), file: 'large', txt: large + i
     }));
-    await seed(page, { 'gx.msgs.__free': messages }, [...records, { id: 'broken', file: 42 }], videos);
+    await seed(page, { 'gx.msgs.__free': messages },
+      [...records, { id: 'broken', file: 42 }, { id: 'bigint', file: 'large', txt: '不支持的数字', bad: 1n }], videos);
     await page.evaluate(() => {
       localStorage.setItem('gx.stats', '{损坏');
       localStorage.setItem('gx.cards', '{"invalid":true}');
@@ -274,7 +311,7 @@ async function damagedAndLarge(browser) {
     assert.ok(Buffer.byteLength(raw) > 2 * 1024 * 1024);
     assert.deepEqual(output.data.bookChapters, records);
     assert.deepEqual(output.data.localStorage, [{ key: 'gx.msgs.__free', value: messages }]);
-    assert.equal(output.coverage.bookChapters.damagedRecords, 1);
+    assert.equal(output.coverage.bookChapters.damagedRecords, 2);
     assert.equal(output.coverage.localStorage.damagedRecords, 2);
     assert.deepEqual(await rawSnapshot(page), before);
     assert.deepEqual(errors, []);
@@ -344,6 +381,47 @@ async function credentialAndQuota(browser) {
   }
 }
 
+async function canonicalIntegrity(browser) {
+  const { page, context, errors } = await setup(browser, 'https://canonical.study.test/');
+  try {
+    await seed(page, { 'gx.stats': { i: 1, o: 2, days: { '2026-11-29': 3 } } }, [], []);
+    await page.locator(controls.start).click();
+    await expectStatus(page, /请核对数量/);
+    const first = (await downloaded(page)).output;
+    const changedData = structuredClone(first);
+    changedData.data.localStorage[0].value.i = 99;
+    assert.notEqual(hashCanonical(changedData.data), first.integrity.dataHash);
+    const changedCoverage = structuredClone(first);
+    changedCoverage.coverage.localStorage.status = 'partial';
+    assert.notEqual(hashCanonical(manifestOf(changedCoverage)), first.integrity.manifestHash);
+    const changedCounts = structuredClone(first);
+    changedCounts.integrity.counts.chapters = 99;
+    assert.notEqual(hashCanonical(manifestOf(changedCounts)), first.integrity.manifestHash);
+    const changedFormat = structuredClone(first);
+    changedFormat.formatVersion = 999;
+    assert.notEqual(hashCanonical(manifestOf(changedFormat)), first.integrity.manifestHash);
+
+    await page.evaluate(() => LS.s('stats', { days: { '2026-11-29': 3 }, o: 2, i: 1 }));
+    await page.locator(controls.start).click();
+    await expectStatus(page, /请核对数量/);
+    const reorderedObject = (await downloaded(page)).output;
+    assert.equal(reorderedObject.integrity.dataHash, first.integrity.dataHash);
+
+    await page.evaluate(() => LS.s('msgs.__free', [{ r: 'user', c: '一' }, { r: 'a', c: '二' }]));
+    await page.locator(controls.start).click();
+    await expectStatus(page, /请核对数量/);
+    const orderedArray = (await downloaded(page)).output;
+    await page.evaluate(() => LS.s('msgs.__free', [{ r: 'a', c: '二' }, { r: 'user', c: '一' }]));
+    await page.locator(controls.start).click();
+    await expectStatus(page, /请核对数量/);
+    const reversedArray = (await downloaded(page)).output;
+    assert.notEqual(orderedArray.integrity.dataHash, reversedArray.integrity.dataHash);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
 async function consistencyExpiry(browser) {
   const { page, context, errors } = await setup(browser, 'https://consistency.study.test/');
   try {
@@ -383,6 +461,100 @@ async function consistencyExpiry(browser) {
     await second.close();
   } finally {
     await context.close();
+  }
+}
+
+async function syncFailureModes(browser) {
+  const blockPending = () => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.indexOf('gx.sync.pending.') === 0) throw new DOMException('fixture quota', 'QuotaExceededError');
+      return original.call(this, key, value);
+    };
+  };
+  const pending = await setup(browser, 'https://pending-failure.study.test/', true, blockPending, true);
+  try {
+    assert.equal(await pending.page.evaluate(() => LS.s('pref', 'must not be written')), 0);
+    assert.equal(await pending.page.evaluate(() => localStorage.getItem('gx.pref')), null);
+  } finally {
+    await pending.context.close();
+  }
+
+  const idbPending = await setup(browser, 'https://idb-pending-failure.study.test/', true, blockPending, true);
+  try {
+    await assert.rejects(() => idbPending.page.evaluate(() => IDB.addMissingFiles([{ file: 'blocked.md', chapters: [{
+      id: 'blocked.md#1', file: 'blocked.md', title: '阻止', txt: '不应写入', level: 1
+    }] }])), /同步状态无法确认/);
+    assert.deepEqual(await idbPending.page.evaluate(() => IDB.all()), []);
+  } finally {
+    await idbPending.context.close();
+  }
+
+  const blockRevision = () => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'gx.sync.rev') throw new DOMException('fixture quota', 'QuotaExceededError');
+      return original.call(this, key, value);
+    };
+  };
+  const revision = await setup(browser, 'https://revision-failure.study.test/', true, blockRevision, true);
+  try {
+    assert.equal(await revision.page.evaluate(() => LS.s('pref', 'written before revision failure')), 0);
+    assert.equal(await revision.page.evaluate(() => localStorage.getItem('gx.pref')), '"written before revision failure"');
+    assert.equal(await revision.page.evaluate(() => GX_SYNC.snapshot().failure), 'revision-write');
+    await revision.page.locator(controls.start).click();
+    await expectStatus(revision.page, /同步状态无法确认/);
+    assert.equal(await revision.page.locator(controls.download).isVisible(), false);
+  } finally {
+    await revision.context.close();
+  }
+
+  const stale = await setup(browser, 'https://stale-pending.study.test/', true);
+  try {
+    await stale.page.evaluate(() => localStorage.setItem('gx.sync.pending.fixture', JSON.stringify({ at: Date.now() - 121000 })));
+    const state = await stale.page.evaluate(() => GX_SYNC.snapshot());
+    assert.equal(state.stalePending.length, 1);
+    await stale.page.locator(controls.start).click();
+    await expectStatus(stale.page, /同步状态无法确认/);
+    assert.equal(await stale.page.locator(controls.download).isVisible(), false);
+  } finally {
+    await stale.context.close();
+  }
+
+  const clear = await setup(browser, 'https://clear-sync.study.test/', true);
+  try {
+    const afterClear = await clear.page.evaluate(() => {
+      localStorage.setItem('gx.keep', JSON.stringify('删除的数据'));
+      localStorage.setItem('gx.sync.pending.fixture', JSON.stringify({ at: Date.now() }));
+      localStorage.clear();
+      return {
+        userData: localStorage.getItem('gx.keep'),
+        pending: localStorage.getItem('gx.sync.pending.fixture'),
+        revision: localStorage.getItem('gx.sync.rev')
+      };
+    });
+    assert.equal(afterClear.userData, null);
+    assert.ok(afterClear.pending);
+    assert.ok(afterClear.revision);
+  } finally {
+    await clear.context.close();
+  }
+
+  const concurrent = await setup(browser, 'https://concurrent-markers.study.test/', true);
+  try {
+    const second = await concurrent.context.newPage();
+    await second.goto('https://concurrent-markers.study.test/');
+    await second.evaluate('siteReady');
+    const firstWrite = concurrent.page.evaluate(() => GX_SYNC.writeAsync(() => new Promise(resolve => setTimeout(resolve, 160))));
+    const secondWrite = second.evaluate(() => GX_SYNC.writeAsync(() => new Promise(resolve => setTimeout(resolve, 160))));
+    await concurrent.page.waitForTimeout(25);
+    const pendingKeys = await concurrent.page.evaluate(() => Object.keys(localStorage)
+      .filter(key => key.indexOf('gx.sync.pending.') === 0));
+    assert.ok(pendingKeys.length >= 2);
+    await Promise.all([firstWrite, secondWrite]);
+    await second.close();
+  } finally {
+    await concurrent.context.close();
   }
 }
 
@@ -484,8 +656,12 @@ async function legacyMethodMigration(browser) {
     console.log('PASS Chromium damaged local/DB records and large UTF-8 export');
     await credentialAndQuota(browser);
     console.log('PASS Chromium credential warning/cancel, quota read/download failures and retry');
+    await canonicalIntegrity(browser);
+    console.log('PASS Chromium canonical JSON and data/manifest hash invalidation');
     await consistencyExpiry(browser);
     console.log('PASS Chromium second-tab localStorage/IndexedDB writes expire the preview without a download');
+    await syncFailureModes(browser);
+    console.log('PASS Chromium marker failure, revision failure, stale pending and concurrent markers fail closed');
     await legacyMethodMigration(browser);
     console.log('PASS Chromium gx.meth archive migration, retry safety and idempotence');
   } finally {
