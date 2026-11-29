@@ -28,7 +28,7 @@
   const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const hasId = value => isRecord(value) && typeof value.id === 'string' && !!value.id;
   const isImage = value => typeof value === 'string'
-    && /^data:image\/[\w.+-]+;base64,[a-z0-9+/]+={0,2}$/i.test(value);
+    && /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-9+/]+={0,2}$/i.test(value);
   const looksLikeCredential = /(?:\b(?:sk-(?:proj-)?[\w-]{12,}|gh[pousr]_[\w-]{15,}|AKIA[A-Z0-9]{16})\b|\bBearer\s+[\w.+/=-]{8,}|https?:\/\/[^\s/@]+:[^\s/@]+@|[?&](?:api[_-]?key|access[_-]?token|token|invite(?:[_-]?code)?|sig(?:nature)?|x-amz-signature)=[^&\s#]+|\b(?:api[_ -]?key|invite[_ -]?code|client[_ -]?secret)\s*[:=]\s*[\w.-]{6,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/i;
 
   function rememberSecret(value, secrets) {

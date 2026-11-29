@@ -76,6 +76,7 @@ function okRes(obj) {
 
 function boot(preset, opts) {
   const vc = new VirtualConsole(); const errs = [];
+  const alerts = [];
   vc.on('jsdomError', e => {
     const m = e.message || String(e);
     if (/Not implemented: navigation/.test(m)) return;
@@ -87,14 +88,14 @@ function boot(preset, opts) {
     runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(win) {
       installIDB(win);
-      win.confirm = () => true; win.alert = () => {}; win.open = () => null;
+      win.confirm = () => true; win.alert = message => alerts.push(String(message)); win.open = () => null;
       win.TextEncoder = TextEncoder; win.TextDecoder = TextDecoder;
       win.fetch = (...a) => impl(...a);
       win.URL.createObjectURL = () => 'blob:x'; win.URL.revokeObjectURL = () => {};
       Object.keys(preset || {}).forEach(k => win.localStorage.setItem(k, preset[k]));
     }
   });
-  return { wnd: dom.window, errs, setFetch: f => { impl = f; } };
+  return { wnd: dom.window, errs, alerts, setFetch: f => { impl = f; } };
 }
 
 const CFG = { prov: 'deepseek', base: 'https://api.test/v1', model: 'm-test', key: 'sk-test-secret' };
@@ -271,6 +272,7 @@ async function ready(b) {
 
     /* 恶意备份想塞凭证进来也不接受；恢复时本机 Key 不被冲掉 */
     const input = d.getElementById('impf');
+    const beforeMessages = w.eval('JSON.stringify(LS.g("msgs.c.md"))');
     Object.defineProperty(input, 'files', {
       configurable: true,
       value: [{ text: async () => JSON.stringify({
@@ -284,10 +286,11 @@ async function ready(b) {
     });
     input.dispatchEvent(new w.Event('change'));
     await wait(160);
-    ok(w.eval('LS.g("proxy").invite') === 'inv-123', '恢复不会用备份里的邀请码覆盖本机');
-    ok(w.eval('LS.g("proxy").url') === 'https://px.test/', '恢复不会用备份里的地址覆盖本机');
-    ok(w.eval('LS.g("cfg").key') === 'sk-test-secret', '恢复不会把本机 API Key 冲掉');
-    ok(w.eval('LS.g("msgs.c.md")[0].c') === '备份里的对话', '普通记录照常恢复');
+    ok(w.eval('LS.g("proxy").invite') === 'inv-123', 'V1 拒绝后不会覆盖本机邀请码');
+    ok(w.eval('LS.g("proxy").url') === 'https://px.test/', 'V1 拒绝后不会覆盖本机代理地址');
+    ok(w.eval('LS.g("cfg").key') === 'sk-test-secret', 'V1 拒绝后不会覆盖本机 API Key');
+    ok(w.eval('JSON.stringify(LS.g("msgs.c.md"))') === beforeMessages, 'V1 拒绝后普通记录也不会写入');
+    ok(b.alerts.some(a => /V1 备份.*不支持恢复/.test(a)), 'V1 凭证备份明确提示不支持恢复');
     if (b.errs.length) errors.push(...b.errs);
   }
 

@@ -1613,7 +1613,7 @@ body.mobile .gd-row button{margin-left:auto}
           <input id="impf" type="file" accept=".json,application/json,text/plain,application/octet-stream" style="display:none">
           <div class="help" style="margin-top:10px">
             完整导出包含已保存的教材正文、学习记录和网课合集。原始 PDF/EPUB 未持久化，无法恢复。完整导出文件暂不能用此页的旧版恢复入口打开。<br><br>
-            「导出学习记录」生成旧版备份，供「从备份恢复」使用。旧版备份不含教材正文、API Key 和代理邀请码。
+            「导出学习记录」仍可生成历史格式文件用于识别。当前版本的恢复入口不再支持 V1 或旧版备份。
           </div>
           <div id="full-export-panel" class="help" hidden>
             <p id="full-export-status" role="status"></p>
@@ -5912,6 +5912,7 @@ $('impf').onchange=async function(){
   if(!f)return;
   let j=null;
   try{j=JSON.parse(await f.text())}catch(e){}
+  if(j&&j.app===BKP&&j.ver===1){alert('已识别 V1 备份，但当前版本不支持恢复。请使用 V2 完整数据导出。');return}
   if(j&&j.app===BKP&&j.formatVersion!==undefined){alert('此文件是完整数据导出，旧版恢复入口无法打开。');return}
   if(!j||j.app!==BKP||!j.data||typeof j.data!=='object'){alert('这不是本站导出的备份文件。');return}
   const ks=Object.keys(j.data);

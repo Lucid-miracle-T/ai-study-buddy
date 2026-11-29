@@ -280,7 +280,7 @@ node scripts/probe_scroll.mjs http://127.0.0.1:8899/index.html
 
 ## 完整本地数据导出
 
-在「设置 → 数据 → 导出完整本地数据」查看预览，再下载 UTF-8 JSON。导出读取当前浏览器、当前站点 origin 中的数据，包含 Lite 界面隐藏但仍保存在本地的记录。文件不依赖站点域名或部署路径。旧版「从备份恢复」只接受旧版学习记录备份。
+在「设置 → 数据 → 导出完整本地数据」查看预览，再下载 UTF-8 JSON。导出读取当前浏览器、当前站点 origin 中的数据，包含 Lite 界面隐藏但仍保存在本地的记录。文件不依赖站点域名或部署路径。当前恢复入口会识别 V1 和旧版文件，但明确提示不支持恢复。
 
 文件标识为 `app: "ai-study-buddy"`。当前 `formatVersion` 为 `2`，`dataSchemaVersion` 仍为 `1`。`backupId` 是每次导出的 UUID，`createdAt` 是 UTC 时间。`data.localStorage` 是白名单中的 `{key, value}` 数组，`data.bookChapters` 和 `data.videoCollections` 分别保存 `gxbook.ch` 和 `gxvid.vid` 的记录。记录保留 ID、集合顺序和内嵌图片数据。教材数按文件名去重，附件数按已保存的图片数据 URI 去重。群聊镜像与当前群日志相同时只计一次消息，两份原始记录都会保留。
 
@@ -292,7 +292,7 @@ node scripts/probe_scroll.mjs http://127.0.0.1:8899/index.html
 
 `backup-validator.js` 是纯数据模块。`validateBackup(input, options)` 接收 JSON 字符串或内存对象，返回来源格式、统一 `internal` 候选、coverage、重新计算的 counts、双哈希结果、凭证排除、错误和警告。模块不引用 `window`、localStorage、IndexedDB、网络或文件下载。
 
-V1 只生成 localStorage 范围候选。教材章节和网课合集字段保持缺失，验证结果会明确标记 `v1Format`，不会用空数组冒充已检查为空。传入 `options.currentIndexedDB` 可以记录当前设备 IndexedDB 预检，但 V1 永远不会获得完整三库替换资格。V2 要求 `formatVersion: 2`、`dataSchemaVersion: 1`、`recursive-key-sorted-json-v1`、dataHash、manifestHash、counts 和三个存储区域的完整 coverage。重复键、重复 ID、非法引用、非法题图、超大附件、未知未来版本和不支持的数据类型都会阻止完整替换候选生成。验证器不会写入或修改任何原始对象。
+V1 只做格式识别和诊断，当前版本明确提示不支持恢复。教材章节和网课合集字段保持缺失，验证结果会明确标记 `v1Format`，不会用空数组冒充已检查为空，也不再要求寻找历史 V1 文件或执行迁移。V2 要求 `formatVersion: 2`、`dataSchemaVersion: 1`、`recursive-key-sorted-json-v1`、dataHash、manifestHash、counts 和三个存储区域的完整 coverage。重复键、重复 ID、非法引用、非法题图、超大附件、未知未来版本和不支持的数据类型都会阻止完整替换候选生成。验证器不会写入或修改任何原始对象。
 
 原始 PDF/EPUB 和视频源文件没有持久化，附件保留的是浏览器已保存的图片版本。旧版 `gx.meth` 会先以稳定 ID `legacy-method-v1` 归档到 `gx.meth.archive`，归档写入并读回确认成功后才删除旧键。归档失败会保留旧键。旧版 `gx.msgs` 只有在新键写入并读回一致后才删除，写入失败会保留原键。导出排除已知凭证字段和自定义连接配置，保留服务商与模型偏好。发现疑似凭证时暂停下载。自由文本、图片和任意新字段中的隐私信息仍需自行检查。JSON 文件包含学习记录和图片，未加密。
 

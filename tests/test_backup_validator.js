@@ -186,6 +186,28 @@ async function expectError(doc, code) {
   const badImageValidHash = await makeV2(badImage.data);
   await expectError(badImageValidHash, 'invalidAttachment');
 
+  const badPadding = await makeV2(fixtureData());
+  badPadding.data.localStorage.find(row => row.key === 'gx.msgs.math').value[0].img = 'data:image/png;base64,AAAAA';
+  await expectError(await makeV2(badPadding.data), 'invalidAttachment');
+
+  const emptyImage = fixtureData();
+  emptyImage.localStorage.find(row => row.key === 'gx.msgs.math').value.push({ r: 'a', c: '空图片', s: 's1', img: '' });
+  const emptyImageResult = await validator.validateBackup(await makeV2(emptyImage));
+  assert.equal(emptyImageResult.ok, true);
+  assert.equal(emptyImageResult.counts.attachments, 2);
+
+  const sameImage = fixtureData();
+  sameImage.localStorage.find(row => row.key === 'gx.me').value.av = image;
+  const sameImageResult = await validator.validateBackup(await makeV2(sameImage));
+  assert.equal(sameImageResult.ok, true);
+  assert.equal(sameImageResult.counts.attachments, 1);
+
+  const webpAndJpeg = fixtureData();
+  webpAndJpeg.localStorage.find(row => row.key === 'gx.avatars').value.webp = 'data:image/webp;base64,UklGRg==';
+  const multiImageResult = await validator.validateBackup(await makeV2(webpAndJpeg));
+  assert.equal(multiImageResult.ok, true);
+  assert.equal(multiImageResult.counts.attachments, 3);
+
   const missingAttachment = await makeV2(fixtureData());
   missingAttachment.data.localStorage.find(row => row.key === 'gx.msgs.math').value[0].attachmentId = 'image-1';
   const missingAttachmentValidHash = await makeV2(missingAttachment.data);
@@ -197,6 +219,15 @@ async function expectError(doc, code) {
   const hugeResult = await validator.validateBackup(huge, { limits: { maxAttachmentBytes: 10 } });
   assert.equal(hugeResult.ok, false);
   assert.ok(hugeResult.errors.some(item => item.code === 'attachmentTooLarge'));
+
+  const totalLarge = fixtureData();
+  const totalMessages = totalLarge.localStorage.find(row => row.key === 'gx.msgs.math').value;
+  for (let i = 0; i < 20; i++) totalMessages.push({ r: 'a', c: '图片' + i, s: 's1', img: 'data:image/png;base64,' + 'A'.repeat(100) });
+  const totalLargeResult = await validator.validateBackup(await makeV2(totalLarge), {
+    limits: { maxAttachmentTotalBytes: 1000 }
+  });
+  assert.equal(totalLargeResult.ok, false);
+  assert.ok(totalLargeResult.errors.some(item => item.code === 'attachmentTotalTooLarge'));
 
   const v1 = {
     app: 'ai-study-buddy',
@@ -212,17 +243,12 @@ async function expectError(doc, code) {
   const v1Result = await validator.validateBackup(v1);
   assert.equal(v1Result.ok, true);
   assert.equal(v1Result.fullReplacementEligible, false);
-  assert.equal(v1Result.internal.recoveryScope, 'localStorage');
+  assert.equal(v1Result.internal.recoveryScope, 'unsupported-v1');
+  assert.equal(v1Result.internal.recoverySupported, false);
   assert.equal(Object.prototype.hasOwnProperty.call(v1Result.internal.data, 'bookChapters'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(v1Result.internal.data, 'videoCollections'), false);
   assert.ok(v1Result.internal.credentialExclusions.length >= 1);
-  assert.ok(v1Result.internal.warnings.some(item => item.code === 'v1IndexedDbMissing'));
-
-  const v1WithPrecheck = await validator.validateBackup(v1, {
-    currentIndexedDB: { bookChapters: [], videoCollections: [] }
-  });
-  assert.equal(v1WithPrecheck.fullReplacementEligible, false);
-  assert.equal(v1WithPrecheck.internal.recoveryScope, 'localStorage');
+  assert.ok(v1Result.internal.warnings.some(item => item.code === 'v1RecoveryUnsupported'));
 
   await expectError({ app: 'ai-study-buddy', ver: 1, at: 'x', data: { 'gx.msgs': '{bad' } }, 'invalidV1Json');
   await expectError({ app: 'ai-study-buddy', formatVersion: 3, dataSchemaVersion: 1 }, 'unsupportedVersion');

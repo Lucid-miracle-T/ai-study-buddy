@@ -37,6 +37,11 @@
     maxVideoItems: 100000
   };
   const IMAGE_DATA = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/]*={0,2})$/i;
+  function isImageData(value) {
+    if (typeof value !== 'string' || value === '') return false;
+    const match = IMAGE_DATA.exec(value);
+    return !!match && match[2].length % 4 !== 1;
+  }
 
   function error(code, path, message) {
     return { code, path, message };
@@ -331,18 +336,18 @@
           && Array.isArray(value)) {
           messages += value.length;
           if (key.startsWith('gx.chat.log.')) groupIds.add(key.slice('gx.chat.log.'.length));
-          value.forEach(message => { if (message && typeof message.img === 'string') images.add(message.img); });
+          value.forEach(message => { if (message && isImageData(message.img)) images.add(message.img); });
         }
       }
       const legacyChat = local.get('gx.chat') || [];
       const currentChat = local.get('gx.chat.cur') || groups[0]?.id;
       const currentLog = local.get('gx.chat.log.' + currentChat);
       if (legacyChat.length && JSON.stringify(legacyChat) !== JSON.stringify(currentLog)) messages += legacyChat.length;
-      legacyChat.forEach(message => { if (message && typeof message.img === 'string') images.add(message.img); });
+      legacyChat.forEach(message => { if (message && isImageData(message.img)) images.add(message.img); });
       const me = local.get('gx.me');
-      if (me && typeof me.av === 'string' && me.av) images.add(me.av);
+      if (me && isImageData(me.av)) images.add(me.av);
       const avatars = local.get('gx.avatars') || {};
-      Object.values(avatars).forEach(value => { if (typeof value === 'string' && value) images.add(value); });
+      Object.values(avatars).forEach(value => { if (isImageData(value)) images.add(value); });
     }
     return {
       books: data.bookChapters ? new Set(data.bookChapters.map(row => row.file)).size : null,
@@ -494,14 +499,15 @@
       warnings: result.warnings.slice(),
       errors: result.errors.slice(),
       fullReplacementEligible: full,
-      recoveryScope: full ? 'all' : sourceFormat === 'v1' ? 'localStorage' : 'none'
+      recoveryScope: full ? 'all' : sourceFormat === 'v1' ? 'unsupported-v1' : 'none',
+      recoverySupported: sourceFormat === 'v2'
     };
     result.counts = recalculated;
     result.fullReplacementEligible = full;
     return result;
   }
 
-  async function parseV1(doc, result, options) {
+  async function parseV1(doc, result) {
     checkTopKeys(doc, new Set(['app', 'ver', 'at', 'data']), result);
     if (doc.app !== 'ai-study-buddy') result.errors.push(error('invalidApp', '$.app', '应用标识不匹配'));
     if (doc.ver !== 1) result.errors.push(error('unsupportedVersion', '$.ver', '只支持 V1 ver 1'));
@@ -545,17 +551,7 @@
       videoCollections: { status: 'notIncluded', reason: 'v1Format' },
       excluded: { originalDocuments: 'notPersisted', videoFiles: 'notPersisted' }
     };
-    result.warnings.push(warning('v1IndexedDbMissing', 'coverage', 'V1 没有教材和网课 IndexedDB 数据'));
-    if (!options.currentIndexedDB) {
-      result.unresolved.push('currentIndexedDBNotChecked');
-      result.warnings.push(warning('currentIndexedDBNotChecked', 'coverage', 'V1 恢复前没有提供当前设备 IndexedDB 预检'));
-    } else {
-      const precheck = options.currentIndexedDB;
-      if (!Array.isArray(precheck.bookChapters) || !Array.isArray(precheck.videoCollections)) {
-        result.unresolved.push('currentIndexedDBNotChecked');
-        result.warnings.push(warning('currentIndexedDBNotChecked', 'coverage', '当前设备 IndexedDB 预检不完整'));
-      }
-    }
+    result.warnings.push(warning('v1RecoveryUnsupported', 'formatVersion', 'V1 备份仅可识别，当前版本不支持恢复'));
     result.credentialExclusions = conversion.credentialExclusions;
     return buildInternal('v1', 1, { localStorage }, coverage, result, null,
       { localStorage: true, bookChapters: false, videoCollections: false },
@@ -708,7 +704,7 @@
     } else if (doc.ver === 1 && doc.formatVersion === undefined) {
       result.formatVersion = 1;
       result.sourceFormat = 'v1';
-      await parseV1(doc, result, options);
+      await parseV1(doc, result);
     } else {
       result.errors.push(error('unsupportedVersion', '$', '未知或不支持的备份格式版本'));
     }

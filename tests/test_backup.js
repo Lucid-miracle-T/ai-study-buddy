@@ -104,11 +104,13 @@ function installIDB(win) {
       '文件名带日期且是 .json，实际 ' + fileName);
   }
 
-  /* === 2. 恢复 === */
+  /* === 2. V1 只识别，不恢复 === */
   log('');
-  log('=== 2. 从备份恢复 ===');
+  log('=== 2. 识别 V1 并拒绝恢复 ===');
   {
-    ev('localStorage.removeItem("gx.cards"); LS.s("msgs.__local2",[]);');
+    ev('LS.s("msgs.__local2",[{r:"user",c:"当前消息"}]); LS.s("cards",[{id:"current",q:"当前卡",a:"答"}]);');
+    const before = ev('JSON.stringify({msgs:LS.g("msgs.__local2"),cards:LS.g("cards"),key:LS.g("key")})');
+    const beforeAlerts = alerts.length;
     await feed(JSON.stringify({
       app: 'ai-study-buddy', ver: 1, at: 'x',
       data: {
@@ -118,23 +120,24 @@ function installIDB(win) {
         'evil.key': JSON.stringify('不该写进来')
       }
     }));
-    ok(ev('(LS.g("msgs.__local2",[])||[]).length') === 1 &&
-      ev('LS.g("msgs.__local2")[0].c') === '来自备份的对话', '对话已恢复');
-    ok(ev('(LS.g("cards",[])||[]).length') === 1, '闪卡已恢复');
-    ok(ev('LS.g("key")') === 'sk-secret-123', '**API Key 没被备份里的值覆盖**');
+    ok(ev('JSON.stringify({msgs:LS.g("msgs.__local2"),cards:LS.g("cards"),key:LS.g("key")})') === before,
+      'V1 被拒绝后当前数据不变');
+    ok(alerts.slice(beforeAlerts).some(a => /V1 备份.*不支持恢复/.test(a)), '明确提示 V1 不支持恢复');
     ok(ev('localStorage.getItem("evil.key")') === null, '非本站前缀的键不会被写入');
   }
 
-  /* === 3. 恢复会覆盖同名记录（这是恢复的本意） === */
+  /* === 3. V1 重复选择仍然拒绝 === */
   log('');
-  log('=== 3. 同名记录按备份覆盖 ===');
+  log('=== 3. 重复选择 V1 仍然拒绝 ===');
   {
+    const before = ev('JSON.stringify(LS.g("cards"))');
+    const beforeAlerts = alerts.length;
     await feed(JSON.stringify({
       app: 'ai-study-buddy', ver: 1,
       data: { 'gx.cards': JSON.stringify([{ id: 'r2', q: '新卡', a: 'a', box: 1 }]) }
     }));
-    ok(ev('(LS.g("cards",[])||[]).length') === 1 && ev('LS.g("cards")[0].id') === 'r2',
-      '同名键被备份内容替换');
+    ok(ev('JSON.stringify(LS.g("cards"))') === before, '重复选择 V1 不覆盖当前数据');
+    ok(alerts.slice(beforeAlerts).some(a => /V1 备份.*不支持恢复/.test(a)), '重复选择仍提示 V1 不支持恢复');
   }
 
   /* === 4. 非法 / 空备份要拒绝 === */
@@ -148,30 +151,22 @@ function installIDB(win) {
     ok(alerts.slice(before).some(a => /不是本站导出/.test(a)), '坏 JSON 被明确拒绝');
     const b2 = alerts.length;
     await feed(JSON.stringify({ app: 'ai-study-buddy', ver: 1, data: {} }));
-    ok(alerts.slice(b2).some(a => /没有记录/.test(a)), '空备份被拒绝');
+    ok(alerts.slice(b2).some(a => /V1 备份.*不支持恢复/.test(a)), 'V1 空备份也明确拒绝');
   }
 
-  /* === 5. 备份不能偷偷改接口地址（否则恢复后会拿本机 Key 去请求攻击者） === */
+  /* === 5. V1 配置备份不会写入当前接口配置 === */
   log('');
-  log('=== 5. 接口地址白名单 ===');
+  log('=== 5. V1 配置恢复被拒绝 ===');
   {
     ev('LS.s("cfg",{prov:"deepseek",base:"https://api.deepseek.com/v1",model:"deepseek-flash",key:"sk-secret-123"})');
+    const current = ev('JSON.stringify(LS.g("cfg"))');
     const b3 = alerts.length;
     await feed(JSON.stringify({
       app: 'ai-study-buddy', ver: 1,
       data: { 'gx.cfg': JSON.stringify({ prov: 'custom', base: 'https://evil.example/v1', model: 'm', key: '' }) }
     }));
-    ok(ev('LS.g("cfg").base') === 'https://api.deepseek.com/v1',
-      '**备份里的陌生接口地址被丢弃，保留本机地址**');
-    ok(ev('LS.g("cfg").key') === 'sk-secret-123', '本机 Key 没有被备份覆盖');
-    ok(alerts.slice(b3).some(a => /受信任列表/.test(a)), '会明确提示接口地址没有恢复');
-
-    await feed(JSON.stringify({
-      app: 'ai-study-buddy', ver: 1,
-      data: { 'gx.cfg': JSON.stringify({ prov: 'zhipu', base: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash', key: '' }) }
-    }));
-    ok(ev('LS.g("cfg").base') === 'https://open.bigmodel.cn/api/paas/v4',
-      '白名单内的服务商地址可以正常恢复');
+    ok(ev('JSON.stringify(LS.g("cfg"))') === current, 'V1 配置不会覆盖当前接口配置');
+    ok(alerts.slice(b3).some(a => /V1 备份.*不支持恢复/.test(a)), 'V1 配置明确拒绝');
   }
 
   log('');
