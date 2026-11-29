@@ -7,6 +7,7 @@
     'gx.chat', 'gx.chat.sessions', 'gx.chat.cur', 'gx.chat.members', 'gx.chat.migrated',
     'gx.vpos.set', 'gx.vpos.lec', 'gx.vpos.ctx', 'gx.myps', 'gx.pm', 'gx.who', 'gx.me',
     'gx.avatars', 'gx.pref', 'gx.meth.v2', 'gx.meth', 'gx.mode', 'gx.pace',
+    'gx.meth.archive',
     'gx.qden', 'gx.act', 'gx.sendkey', 'gx.fsz', 'gx.syma', 'gx.symt', 'gx.tts',
     'gx.ttsrate', 'gx.theme', 'gx.stats', 'gx.view', 'gx.guide.seen', 'gx.hasbook',
     'gx.wfilter', 'gx.cfg'
@@ -87,6 +88,7 @@
   }
 
   function storageKeyAllowed(key) {
+    if (key.startsWith('gx.sync.')) return false;
     return exactKeys.has(key) || prefixes.some(prefix => key.startsWith(prefix) && key.length > prefix.length);
   }
 
@@ -109,9 +111,36 @@
   }
 
   function errorCode(error) {
+    if (error && error.name === 'ExportConsistencyError') return 'changed';
     if (error && error.name === 'QuotaExceededError') return 'quotaExceeded';
     if (error && error.name === 'SecurityError') return 'accessDenied';
     return 'readFailed';
+  }
+
+  function coordinationSnapshot() {
+    if (window.GX_SYNC && typeof window.GX_SYNC.snapshot === 'function') return window.GX_SYNC.snapshot();
+    let revision=''; const pending=[];
+    try {
+      revision=localStorage.getItem('gx.sync.rev')||'';
+      for (let i=0;i<localStorage.length;i++) {
+        const key=localStorage.key(i);
+        if (key && key.indexOf('gx.sync.pending.')===0) pending.push(key);
+      }
+    } catch (_) { revision='storage-error'; pending.push('storage-error'); }
+    return {revision,pending};
+  }
+
+  function coordinationChanged(before, after) {
+    return before.revision!==after.revision
+      || before.pending.length!==after.pending.length
+      || before.pending.some(key => after.pending.indexOf(key)<0)
+      || after.pending.length>0;
+  }
+
+  function consistencyError() {
+    const error=new Error('本地数据在导出期间发生变化');
+    error.name='ExportConsistencyError';
+    return error;
   }
 
   function readStorage(report) {
@@ -125,6 +154,7 @@
       for (let i = 0; i < storage.length; i++) {
         const key = storage.key(i);
         if (!key) continue;
+        if (key.startsWith('gx.sync.')) continue;
         if (legacySecrets.has(key)) {
           credentialKeys++;
           const raw = storage.getItem(key);
@@ -311,6 +341,8 @@
   }
 
   async function collect() {
+    const before=coordinationSnapshot();
+    if (before.pending.length) throw consistencyError();
     const report = { secrets: new Set(), removedFields: 0, removedConfigFields: 0 };
     const local = readStorage(report);
     const [bookSource, videoSource] = await Promise.all([
@@ -333,7 +365,9 @@
     if (local.rows) data.localStorage = local.rows;
     if (books.rows) data.bookChapters = books.rows;
     if (videos.rows) data.videoCollections = videos.rows;
-    return { coverage, data, counts: countData(data), suspicious: hasSuspiciousContent(data, report.secrets) };
+    const after=coordinationSnapshot();
+    if (coordinationChanged(before,after)) throw consistencyError();
+    return { coverage, data, counts: countData(data), suspicious: hasSuspiciousContent(data, report.secrets), coordination: after };
   }
 
   async function prepareFile(snapshot) {
@@ -358,7 +392,8 @@
   const reasons = {
     databaseMissing: '原数据库不存在', storeMissing: '原数据表不存在',
     quotaExceeded: '存储配额异常', accessDenied: '浏览器禁止读取',
-    timeout: '读取超时', blocked: '读取被其他页面阻塞', readFailed: '读取失败'
+    timeout: '读取超时', blocked: '读取被其他页面阻塞', readFailed: '读取失败',
+    changed: '读取期间本地数据发生变化'
   };
   const sourceLabels = { localStorage: '学习记录与设置', bookChapters: '教材章节', videoCollections: '网课合集' };
   const panel = document.getElementById('full-export-panel');
@@ -429,7 +464,9 @@
         download.hidden = false;
       }
     } catch (error) {
-      if (current === run) status.textContent = '导出读取失败：' + reasons[errorCode(error)] + '。请重试。';
+      if (current === run) status.textContent = errorCode(error)==='changed'
+        ? '数据在读取期间发生变化，未生成预览。请重新开始导出。'
+        : '导出读取失败：' + reasons[errorCode(error)] + '。请重试。';
     }
   };
 
@@ -449,8 +486,20 @@
     status.textContent = '正在校验数据并生成 JSON…';
     let url;
     try {
+      if (coordinationChanged(run.snapshot.coordination, coordinationSnapshot())) {
+        status.textContent = '预览已经过期，未生成备份。请重新开始导出。';
+        download.hidden = true;
+        current = undefined;
+        return;
+      }
       const file = await prepareFile(run.snapshot);
       if (current !== run) return;
+      if (coordinationChanged(run.snapshot.coordination, coordinationSnapshot())) {
+        status.textContent = '数据在生成文件期间发生变化，未生成备份。请重新开始导出。';
+        download.hidden = true;
+        current = undefined;
+        return;
+      }
       url = URL.createObjectURL(file.blob);
       const anchor = document.createElement('a');
       anchor.href = url;

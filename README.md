@@ -282,9 +282,9 @@ node scripts/probe_scroll.mjs http://127.0.0.1:8899/index.html
 
 文件标识为 `app: "ai-study-buddy"`，当前 `formatVersion` 与 `dataSchemaVersion` 都为 `1`。`backupId` 是每次导出的 UUID，`createdAt` 是 UTC 时间。`data.localStorage` 是白名单中的 `{key, value}` 数组，`data.bookChapters` 和 `data.videoCollections` 分别保存 `gxbook.ch` 和 `gxvid.vid` 的记录。记录保留 ID、集合顺序和内嵌图片数据。教材数按文件名去重，附件数按已保存的图片数据 URI 去重。群聊镜像与当前群日志相同时只计一次消息，两份原始记录都会保留。
 
-`coverage` 分别记录三类存储的读取结果。`complete` 表示完成读取，`partial` 表示只读到部分有效记录，`missing` 表示数据库或表缺失，`unreadable` 表示读取失败。`[]` 表示已完整检查且为空。对应的 `data` 字段缺失表示未获得可用数据，数量写为 `null`。`integrity.hash` 是文件内 `data` 对象的紧凑 JSON 文本按 UTF-8 计算的 SHA-256 小写十六进制值，`integrity.counts` 保存预览数量。校验使用浏览器 Web Crypto。各存储分别读取，导出期间请避免在其他标签页更新数据。
+`coverage` 分别记录三类存储的读取结果。`complete` 表示完成读取，`partial` 表示只读到部分有效记录，`missing` 表示数据库或表缺失，`unreadable` 表示读取失败。`[]` 表示已完整检查且为空。对应的 `data` 字段缺失表示未获得可用数据，数量写为 `null`。`integrity.hash` 是文件内 `data` 对象的紧凑 JSON 文本按 UTF-8 计算的 SHA-256 小写十六进制值，`integrity.counts` 保存预览数量。校验使用浏览器 Web Crypto。导出模块会检查共享写入版本和每个标签页的进行中标记。预览读取期间或点击下载前发现变化时会废弃预览并且不生成文件。读取和下载仍然不构成跨 localStorage、gxbook.ch、gxvid.vid 的原子事务，其他标签页应避免在导出期间更新数据。
 
-原始 PDF/EPUB 和视频源文件没有持久化，附件保留的是浏览器已保存的图片版本。导出排除已知凭证字段和自定义连接配置，保留服务商与模型偏好。发现疑似凭证时暂停下载。自由文本、图片和任意新字段中的隐私信息仍需自行检查。JSON 文件包含学习记录和图片，未加密。
+原始 PDF/EPUB 和视频源文件没有持久化，附件保留的是浏览器已保存的图片版本。旧版 `gx.meth` 会先以稳定 ID `legacy-method-v1` 归档到 `gx.meth.archive`，归档写入并读回确认成功后才删除旧键。归档失败会保留旧键。旧版 `gx.msgs` 只有在新键写入并读回一致后才删除，写入失败会保留原键。导出排除已知凭证字段和自定义连接配置，保留服务商与模型偏好。发现疑似凭证时暂停下载。自由文本、图片和任意新字段中的隐私信息仍需自行检查。JSON 文件包含学习记录和图片，未加密。
 
 ## License
 

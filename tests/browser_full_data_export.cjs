@@ -54,7 +54,7 @@ const inaccessibleBook = { id: '第1章 行列式.md#1', file: '第1章 行列�
 const videos = [{ id: '__v_stm1', builtin: true, ver: '1', title: '隐藏网课',
   url: 'https://example.test/learn', items: [{ t: '第二讲', st: 2 }, { t: '第一讲', st: 1, doc: '字幕' }] }];
 
-async function setup(browser, base, withApp = true) {
+async function setup(browser, base, withApp = true, initScript, autoDismissDialogs = false) {
   const [html, script] = await Promise.all([
     fs.readFile(path.join(project, 'index.html'), 'utf8'),
     fs.readFile(path.join(project, 'full-data-export.js'))
@@ -65,7 +65,12 @@ async function setup(browser, base, withApp = true) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/*', route => {
+  const dialogs = [];
+  page.on('dialog', async dialog => {
+    dialogs.push(dialog.message());
+    if (autoDismissDialogs) await dialog.dismiss();
+  });
+  await context.route('**/*', route => {
     const url = route.request().url();
     if (url === base) return route.fulfill({ contentType: 'text/html;charset=utf-8', body: exportPage });
     if (url === new URL('full-data-export.js', base).href) {
@@ -76,6 +81,7 @@ async function setup(browser, base, withApp = true) {
     }
     return route.abort();
   });
+  if (initScript) await page.addInitScript(initScript);
   await page.goto(base);
   if (withApp) {
     await page.evaluate('siteReady');
@@ -89,7 +95,7 @@ async function setup(browser, base, withApp = true) {
       }
     }, controls.start);
   }
-  return { page, context, errors };
+  return { page, context, errors, dialogs };
 }
 
 async function seed(page, storage, chapters, collections) {
@@ -338,6 +344,133 @@ async function credentialAndQuota(browser) {
   }
 }
 
+async function consistencyExpiry(browser) {
+  const { page, context, errors } = await setup(browser, 'https://consistency.study.test/');
+  try {
+    const second = await context.newPage();
+    await second.goto('https://consistency.study.test/');
+    await second.evaluate('siteReady');
+    await second.evaluate("goView('set')");
+    const directRevision = await second.evaluate(() => {
+      const before = GX_SYNC.snapshot().revision;
+      localStorage.setItem('gx.audit.direct', JSON.stringify('direct write'));
+      const afterSet = GX_SYNC.snapshot().revision;
+      localStorage.removeItem('gx.audit.direct');
+      const afterRemove = GX_SYNC.snapshot().revision;
+      return { before, afterSet, afterRemove };
+    });
+    assert.notEqual(directRevision.before, directRevision.afterSet);
+    assert.notEqual(directRevision.afterSet, directRevision.afterRemove);
+    await seed(page, { 'gx.pref': 'before preview' }, [], []);
+    await page.locator(controls.start).click();
+    await expectStatus(page, /请核对数量/);
+    await second.evaluate(async () => {
+      LS.s('pref', 'changed in another tab');
+      await IDB.addMissingFiles([{ file: '并发教材.md', chapters: [{
+        id: '并发教材.md#1', file: '并发教材.md', title: '新章节', txt: '另一标签页写入', level: 1
+      }] }]);
+    });
+    let downloadedFile = false;
+    const onDownload = () => { downloadedFile = true; };
+    page.on('download', onDownload);
+    await page.locator(controls.download).click();
+    await expectStatus(page, /预览已经过期/);
+    await page.waitForTimeout(100);
+    page.off('download', onDownload);
+    assert.equal(downloadedFile, false);
+    assert.equal(await page.locator(controls.download).isVisible(), false);
+    assert.deepEqual(errors, []);
+    await second.close();
+  } finally {
+    await context.close();
+  }
+}
+
+async function legacyMethodMigration(browser) {
+  const init = () => {
+    if (!localStorage.getItem('fixture.meth.seeded')) {
+      localStorage.setItem('gx.meth', JSON.stringify('旧版教学规则'));
+      localStorage.setItem('fixture.meth.seeded', '1');
+    }
+  };
+  const first = await setup(browser, 'https://method.study.test/', true, init);
+  try {
+    const old = await first.page.evaluate(() => localStorage.getItem('gx.meth'));
+    const archive = await first.page.evaluate(() => JSON.parse(localStorage.getItem('gx.meth.archive')));
+    assert.equal(old, null);
+    assert.equal(archive.length, 1);
+    assert.deepEqual(archive[0].id, 'legacy-method-v1');
+    assert.equal(archive[0].raw, JSON.stringify('旧版教学规则'));
+    const exported = await (async () => {
+      await first.page.locator(controls.start).click();
+      await expectStatus(first.page, /请核对数量/);
+      return downloaded(first.page);
+    })();
+    assert.deepEqual(exported.output.data.localStorage.find(row => row.key === 'gx.meth.archive').value, archive);
+    await first.page.reload();
+    await first.page.evaluate('siteReady');
+    const afterReload = await first.page.evaluate(() => JSON.parse(localStorage.getItem('gx.meth.archive')));
+    assert.deepEqual(afterReload, archive);
+    await first.page.evaluate(() => localStorage.setItem('gx.meth', JSON.stringify('后来出现的旧规则')));
+    await first.page.reload();
+    await first.page.evaluate('siteReady');
+    assert.equal(await first.page.evaluate(() => localStorage.getItem('gx.meth')), JSON.stringify('后来出现的旧规则'));
+    assert.deepEqual(await first.page.evaluate(() => JSON.parse(localStorage.getItem('gx.meth.archive'))), archive);
+  } finally {
+    await first.context.close();
+  }
+
+  const failing = await setup(browser, 'https://method-failure.study.test/', true, () => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'gx.meth.archive') throw new DOMException('fixture quota', 'QuotaExceededError');
+      return original.call(this, key, value);
+    };
+    window.restoreFixtureStorage = () => { Storage.prototype.setItem = original; };
+    localStorage.setItem('gx.meth', JSON.stringify('必须保留的旧规则'));
+  }, true);
+  try {
+    assert.equal(await failing.page.evaluate(() => localStorage.getItem('gx.meth')), JSON.stringify('必须保留的旧规则'));
+    assert.equal(await failing.page.evaluate(() => localStorage.getItem('gx.meth.archive')), null);
+    await failing.page.evaluate('restoreFixtureStorage()');
+    assert.deepEqual(failing.errors, []);
+  } finally {
+    await failing.context.close();
+  }
+
+  const oldMessages = await setup(browser, 'https://messages-migration.study.test/', true, () => {
+    if (!localStorage.getItem('fixture.msgs.seeded')) {
+      localStorage.setItem('gx.msgs', JSON.stringify([{ r: 'user', c: '旧消息' }]));
+      localStorage.setItem('fixture.msgs.seeded', '1');
+    }
+  });
+  try {
+    assert.equal(await oldMessages.page.evaluate(() => localStorage.getItem('gx.msgs')), null);
+    assert.deepEqual(await oldMessages.page.evaluate(() => JSON.parse(localStorage.getItem('gx.msgs.__free'))),
+      [{ r: 'user', c: '旧消息' }]);
+  } finally {
+    await oldMessages.context.close();
+  }
+
+  const failedMessages = await setup(browser, 'https://messages-failure.study.test/', true, () => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'gx.msgs.__free') throw new DOMException('fixture quota', 'QuotaExceededError');
+      return original.call(this, key, value);
+    };
+    window.restoreFixtureStorage = () => { Storage.prototype.setItem = original; };
+    localStorage.setItem('gx.msgs', JSON.stringify([{ r: 'user', c: '必须保留的旧消息' }]));
+  }, true);
+  try {
+    assert.equal(await failedMessages.page.evaluate(() => localStorage.getItem('gx.msgs')),
+      JSON.stringify([{ r: 'user', c: '必须保留的旧消息' }]));
+    assert.equal(await failedMessages.page.evaluate(() => localStorage.getItem('gx.msgs.__free')), null);
+    await failedMessages.page.evaluate('restoreFixtureStorage()');
+  } finally {
+    await failedMessages.context.close();
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -351,6 +484,10 @@ async function credentialAndQuota(browser) {
     console.log('PASS Chromium damaged local/DB records and large UTF-8 export');
     await credentialAndQuota(browser);
     console.log('PASS Chromium credential warning/cancel, quota read/download failures and retry');
+    await consistencyExpiry(browser);
+    console.log('PASS Chromium second-tab localStorage/IndexedDB writes expire the preview without a download');
+    await legacyMethodMigration(browser);
+    console.log('PASS Chromium gx.meth archive migration, retry safety and idempotence');
   } finally {
     await browser.close();
   }

@@ -1719,6 +1719,89 @@ body.mobile .gd-row button{margin-left:auto}
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js" integrity="sha384-+VfUPEb0PdtChMwmBcBmykRMDd+v6D/oFmB3rZM/puCMDYcIvF968OimRh4KQY9a" crossorigin="anonymous" onerror="loadAlt(DP_SRC,0)"></script>
 <script>
 const P='gx.';
+/* ---------- cross-tab write coordination ----------
+   Every localStorage mutation gets its own pending marker. A set of per-writer
+   markers avoids the lost-update problem of a single shared "pending" value.
+   IndexedDB write transactions use the same marker through GX_SYNC.writeAsync.
+   This detects changes while exporting. It does not claim an atomic snapshot
+   across the three browser storage engines. */
+const GX_SYNC=(function(){
+  const REV='gx.sync.rev', PENDING='gx.sync.pending.';
+  const native={set:Storage.prototype.setItem,remove:Storage.prototype.removeItem};
+  let internal=0, patched=false;
+  function rawSet(k,v){internal++;try{return native.set.call(localStorage,k,v)}finally{internal--}}
+  function rawRemove(k){internal++;try{return native.remove.call(localStorage,k)}finally{internal--}}
+  function rawClear(){
+    internal++;
+    try{
+      const keys=[];
+      for(let i=0;i<localStorage.length;i++){
+        const k=localStorage.key(i);
+        if(k&&k.indexOf('gx.sync.')!==0)keys.push(k);
+      }
+      keys.forEach(k=>native.remove.call(localStorage,k));
+    }finally{internal--}
+  }
+  function token(){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2)}
+  function mark(){
+    const t=token(),k=PENDING+t;
+    try{rawSet(k,JSON.stringify({at:Date.now()}));return {t,k}}
+    catch(e){return {t:null,k:null,error:e}}
+  }
+  function finish(marked){
+    if(!marked.k)return;
+    try{
+      rawSet(REV,JSON.stringify({token:marked.t,at:Date.now()}));
+      rawRemove(marked.k);
+    }catch(e){/* the data write already completed; exporter will report the marker failure */}
+  }
+  function write(fn){
+    const marked=mark();
+    try{return fn()}
+    finally{finish(marked)}
+  }
+  function writeAsync(fn){
+    const marked=mark();
+    return Promise.resolve().then(fn).finally(function(){finish(marked)});
+  }
+  function active(){
+    const out=[];
+    try{
+      for(let i=0;i<localStorage.length;i++){
+        const k=localStorage.key(i);
+        if(!k||k.indexOf(PENDING)!==0)continue;
+        let item=null;try{item=JSON.parse(localStorage.getItem(k)||'null')}catch(e){}
+        if(item&&typeof item.at==='number'&&Date.now()-item.at<120000)out.push(k);
+      }
+    }catch(e){out.push('storage-error')}
+    return out;
+  }
+  function snapshot(){
+    let revision='';
+    try{revision=localStorage.getItem(REV)||''}catch(e){revision='storage-error'}
+    return {revision,pending:active()};
+  }
+  function patch(){
+    if(patched||typeof Storage==='undefined')return;
+    patched=true;
+    Storage.prototype.setItem=function(k,v){
+      if(internal||this!==localStorage||String(k).indexOf('gx.sync.')===0)return native.set.call(this,k,v);
+      return write(()=>native.set.call(this,k,v));
+    };
+    Storage.prototype.removeItem=function(k){
+      if(internal||this!==localStorage||String(k).indexOf('gx.sync.')===0)return native.remove.call(this,k);
+      return write(()=>native.remove.call(this,k));
+    };
+    Storage.prototype.clear=function(){
+      if(internal||this!==localStorage)return native.clear.call(this);
+      return write(()=>rawClear());
+    };
+  }
+  patch();
+  try{if(!localStorage.getItem(REV))rawSet(REV,JSON.stringify({token:'initial',at:Date.now()}))}catch(e){}
+  return {write,writeAsync,snapshot,REV,PENDING};
+})();
+window.GX_SYNC=GX_SYNC;
 const LS={g(k,d){try{const v=localStorage.getItem(P+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
           s(k,v){try{localStorage.setItem(P+k,JSON.stringify(v));return 1}catch(e){alert('本地存储写入失败（可能已满）');return 0}}};
 /* 课堂偏好：学习者自己写的一段长期要求，跟着备份走（gx. 前缀自动包含）。
@@ -1742,19 +1825,22 @@ const IDB=(function(){
       setTimeout(function(){no(new Error('本地教材库打开超时'))},6000);
     }catch(e){no(e)}
   });return dbp;}
-  function tx(mode,run){return op().then(function(db){return new Promise(function(resolve,reject){
-    const transaction=db.transaction('ch',mode);
-    let request,cause;
-    function abort(error){
-      cause=error;
-      try{transaction.abort()}catch(e){reject(error??e)}
-    }
-    transaction.oncomplete=function(){resolve(request?.result)};
-    transaction.onabort=function(){
-      reject(cause??transaction.error??new Error('本地教材库事务已中止'));
-    };
-    try{request=run(transaction.objectStore('ch'),abort)}catch(e){abort(e)}
-  });});}
+  function tx(mode,run){
+    const work=()=>op().then(function(db){return new Promise(function(resolve,reject){
+      const transaction=db.transaction('ch',mode);
+      let request,cause;
+      function abort(error){
+        cause=error;
+        try{transaction.abort()}catch(e){reject(error??e)}
+      }
+      transaction.oncomplete=function(){resolve(request?.result)};
+      transaction.onabort=function(){
+        reject(cause??transaction.error??new Error('本地教材库事务已中止'));
+      };
+      try{request=run(transaction.objectStore('ch'),abort)}catch(e){abort(e)}
+    });});
+    return mode==='readwrite'&&window.GX_SYNC?window.GX_SYNC.writeAsync(work):work();
+  }
   function addMissingFiles(files){
     /* 同一对象仓库的读写事务串行执行，另一个标签页也无法插进检查与写入之间。 */
     return tx('readwrite',function(s,abort){
@@ -1968,7 +2054,28 @@ function proxyOn(){return !!(PX.url&&PX.invite)}
    但服务端只持有 DEEPSEEK_KEY，前端若把用户设置页里的智谱 base 传过去必然 401。 */
 const PX_BASE='https://api.deepseek.com/v1', PX_MODEL='deepseek-flash';
 let PM=LS.g('pm',{});
-let ME=LS.g('meth.v2',DEF_METHOD);localStorage.removeItem(P+'meth');
+/* The first version stored the learner's teaching rules in gx.meth. Keep the
+   original raw JSON until a stable archive record has been written and read
+   back successfully. This is deliberately idempotent and failure-safe. */
+function archiveLegacyMethod(){
+  const source=P+'meth',archive=P+'meth.archive';
+  let raw=null;try{raw=localStorage.getItem(source)}catch(e){return}
+  if(raw===null)return;
+  let existing=null;try{existing=JSON.parse(localStorage.getItem(archive)||'null')}catch(e){return}
+  if(existing!==null&&!Array.isArray(existing))return;
+  const prior=Array.isArray(existing)&&existing.find(function(x){return x&&x.id==='legacy-method-v1'});
+  if(prior&&prior.raw!==raw)return;
+  const found=!!prior;
+  if(!found){
+    const next=(Array.isArray(existing)?existing:[]).concat([{id:'legacy-method-v1',source:source,raw:raw,archivedAt:new Date().toISOString()}]);
+    if(!LS.s('meth.archive',next))return;
+    let check=null;try{check=JSON.parse(localStorage.getItem(archive)||'null')}catch(e){return}
+    if(!Array.isArray(check)||!check.some(function(x){return x&&x.id==='legacy-method-v1'&&x.raw===raw}))return;
+  }
+  try{localStorage.removeItem(source)}catch(e){}
+}
+archiveLegacyMethod();
+let ME=LS.g('meth.v2',DEF_METHOD);
 let who=LS.g('who','cauchy'), curCh=null, ctrl=null, rev=null;
 let COURSE=LS.g('course','__free'), PA=LS.g('pace','mid');
 /* 本地教材库（IndexedDB）打不开时记下原因：页面照样渲染（用 localStorage 那部分），
@@ -2222,7 +2329,16 @@ function onShelf(k){
   return bookFiles(p).every(f=>CH.some(c=>c.file===f));
 }
 let MS=LS.g(msKey(),null);
-if(MS===null){MS=LS.g('msgs',[]);LS.s(msKey(),MS);localStorage.removeItem(P+'msgs')}
+if(MS===null){
+  let oldRaw=null,oldValue=null,oldValid=false;
+  try{oldRaw=localStorage.getItem(P+'msgs');oldValue=oldRaw===null?null:JSON.parse(oldRaw);oldValid=Array.isArray(oldValue)}catch(e){}
+  MS=oldValid?oldValue:[];
+  if(oldValid){
+    const stored=LS.s(msKey(),MS);
+    let migratedRaw=null;try{migratedRaw=localStorage.getItem(P+msKey())}catch(e){}
+    if(stored&&migratedRaw===JSON.stringify(MS))localStorage.removeItem(P+'msgs');
+  }
+}
 function saveMs(){LS.s(msKey(),MS)}
 /* ---- 操作习惯（与课程无关，本机一份） ---- */
 let SENDKEY=LS.g('sendkey','ctrl');if(SENDKEY!=='enter')SENDKEY='ctrl';
@@ -3673,13 +3789,16 @@ const VDB=(function(){
       setTimeout(function(){no(new Error('本地网课库打开超时'))},6000);
     }catch(e){no(e)}
   });return dbp;}
-  function tx(m,fn){return op().then(function(d){return new Promise(function(res,rej){
-    let done=false;function ok(v){if(!done){done=true;res(v)}}function no(e){if(!done){done=true;rej(e)}}
-    try{
-      const t=d.transaction('vid',m);const rq=fn(t.objectStore('vid'));
-      t.oncomplete=function(){ok(rq&&rq.result)};t.onerror=function(){no(t.error)};t.onabort=function(){no(t.error)};
-    }catch(e){no(e)}
-  });});}
+  function tx(m,fn){
+    const work=()=>op().then(function(d){return new Promise(function(res,rej){
+      let done=false;function ok(v){if(!done){done=true;res(v)}}function no(e){if(!done){done=true;rej(e)}}
+      try{
+        const t=d.transaction('vid',m);const rq=fn(t.objectStore('vid'));
+        t.oncomplete=function(){ok(rq&&rq.result)};t.onerror=function(){no(t.error)};t.onabort=function(){no(t.error)};
+      }catch(e){no(e)}
+    });});
+    return m==='readwrite'&&window.GX_SYNC?window.GX_SYNC.writeAsync(work):work();
+  }
   return {put:function(o){return tx('readwrite',function(s){return s.put(o)})},
           all:function(){return tx('readonly',function(s){return s.getAll()})},
           del:function(id){return tx('readwrite',function(s){return s.delete(id)})}};
