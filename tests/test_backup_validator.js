@@ -1,0 +1,236 @@
+const assert = require('node:assert/strict');
+const validator = require('../backup-validator.js');
+
+const image = 'data:image/png;base64,iVBORw0KGgo=';
+const avatar = 'data:image/jpeg;base64,/9j/2Q==';
+
+function coverage(status = 'complete') {
+  return {
+    localStorage: { status, skippedKeys: 0, unknownKeys: [], credentialKeys: 0, damagedRecords: 0 },
+    bookChapters: { status, damagedRecords: 0 },
+    videoCollections: { status, damagedRecords: 0 },
+    excluded: { originalDocuments: 'notPersisted', videoFiles: 'notPersisted', credentialFields: 0, otherServiceConfigFields: 0 }
+  };
+}
+
+function fixtureData() {
+  return {
+    localStorage: [
+      { key: 'gx.course', value: 'math' },
+      { key: 'gx.sess.math', value: [{ id: 's1', t: 1, title: '第一节', ch: ['math.md#0'] }] },
+      { key: 'gx.msgs.math', value: [
+        { r: 'user', c: '问题', s: 's1', img: image },
+        { r: 'a', c: '回答', s: 's1' }
+      ] },
+      { key: 'gx.prog.math', value: { 'math.md#0': 2 } },
+      { key: 'gx.ctx.math', value: ['math.md#0'] },
+      { key: 'gx.cards', value: [
+        { id: 'card1', c: 'math', s: 's1', q: '错题', a: '答案', w: 1 },
+        { id: 'card2', c: 'math', s: 's1', q: '闪卡', a: '答案' }
+      ] },
+      { key: 'gx.chat.sessions', value: [{ id: 'g1', mem: ['cauchy'] }] },
+      { key: 'gx.chat.cur', value: 'g1' },
+      { key: 'gx.chat', value: [{ r: 'me', c: '群聊' }] },
+      { key: 'gx.chat.log.g1', value: [{ r: 'me', c: '群聊' }] },
+      { key: 'gx.vpos.set', value: 'v1' },
+      { key: 'gx.vpos.lec', value: '0' },
+      { key: 'gx.vpos.ctx', value: 'v1#0' },
+      { key: 'gx.me', value: { name: '学习者', av: avatar } },
+      { key: 'gx.avatars', value: { cauchy: image } },
+      { key: 'gx.cfg', value: { prov: 'custom', model: 'fixture-model' } }
+    ],
+    bookChapters: [
+      { id: 'math.md#0', file: 'math.md', title: '第一节', level: 1, txt: '教材正文' }
+    ],
+    videoCollections: [
+      { id: 'v1', title: '网课', url: '', items: [{ t: '第一讲', u: '', dur: '', st: 1, doc: '讲义' }] }
+    ]
+  };
+}
+
+async function makeV2(data = fixtureData(), overrides = {}) {
+  const meta = {
+    app: 'ai-study-buddy',
+    formatVersion: 2,
+    dataSchemaVersion: 1,
+    backupId: '00000000-0000-4000-8000-000000000001',
+    createdAt: '2026-11-29T00:00:00.000Z',
+    coverage: coverage()
+  };
+  const counts = validator.recomputeCounts(data);
+  const dataHash = await validator.hashCanonical(data);
+  const manifest = {
+    ...meta,
+    counts,
+    dataHash,
+    canonicalization: 'recursive-key-sorted-json-v1'
+  };
+  const manifestHash = await validator.hashCanonical(manifest);
+  const doc = {
+    ...meta,
+    data,
+    integrity: {
+      algorithm: 'SHA-256',
+      canonicalization: 'recursive-key-sorted-json-v1',
+      dataHash,
+      manifestHash,
+      counts
+    }
+  };
+  return Object.assign(doc, overrides);
+}
+
+async function expectError(doc, code) {
+  const result = await validator.validateBackup(doc);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some(item => item.code === code), code + ' 未出现');
+  return result;
+}
+
+(async () => {
+  const original = fixtureData();
+  const validDoc = await makeV2(original);
+  const before = JSON.stringify(validDoc);
+  const valid = await validator.validateBackup(validDoc);
+  assert.equal(valid.ok, true);
+  assert.equal(valid.fullReplacementEligible, true);
+  assert.equal(valid.internal.recoveryScope, 'all');
+  assert.deepEqual(valid.internal.counts, {
+    books: 1, chapters: 1, studySessions: 1, messages: 3, wrongAnswers: 1,
+    flashcards: 1, groupChats: 1, videoCollections: 1, attachments: 2
+  });
+  assert.equal(JSON.stringify(validDoc), before);
+
+  const keyOrderA = await validator.hashCanonical({ z: { b: 2, a: 1 }, a: 3 });
+  const keyOrderB = await validator.hashCanonical({ a: 3, z: { a: 1, b: 2 } });
+  assert.equal(keyOrderA, keyOrderB);
+  const arrayA = await validator.hashCanonical({ a: [1, 2, 3] });
+  const arrayB = await validator.hashCanonical({ a: [3, 2, 1] });
+  assert.notEqual(arrayA, arrayB);
+
+  const changedData = await makeV2(fixtureData());
+  changedData.data.bookChapters[0].txt = '被篡改';
+  await expectError(changedData, 'dataHashMismatch');
+
+  const changedCoverage = await makeV2(fixtureData());
+  changedCoverage.coverage.bookChapters.status = 'partial';
+  await expectError(changedCoverage, 'manifestHashMismatch');
+
+  const changedCounts = await makeV2(fixtureData());
+  changedCounts.integrity.counts.chapters = 999;
+  await expectError(changedCounts, 'manifestHashMismatch');
+
+  const changedFormat = await makeV2(fixtureData());
+  changedFormat.formatVersion = 99;
+  await expectError(changedFormat, 'unsupportedVersion');
+
+  const changedCanonicalization = await makeV2(fixtureData());
+  changedCanonicalization.integrity.canonicalization = 'future-json';
+  await expectError(changedCanonicalization, 'unsupportedCanonicalization');
+
+  const unknownField = await makeV2(fixtureData());
+  unknownField.future = true;
+  await expectError(unknownField, 'unknownField');
+
+  const partial = await makeV2(fixtureData());
+  partial.coverage.videoCollections.status = 'missing';
+  delete partial.data.videoCollections;
+  partial.integrity.dataHash = await validator.hashCanonical(partial.data);
+  partial.integrity.counts.videoCollections = null;
+  partial.integrity.manifestHash = await validator.hashCanonical({
+    app: partial.app, formatVersion: partial.formatVersion, dataSchemaVersion: partial.dataSchemaVersion,
+    backupId: partial.backupId, createdAt: partial.createdAt, coverage: partial.coverage,
+    counts: partial.integrity.counts, dataHash: partial.integrity.dataHash,
+    canonicalization: partial.integrity.canonicalization
+  });
+  const partialResult = await validator.validateBackup(partial);
+  assert.equal(partialResult.ok, true);
+  assert.equal(partialResult.fullReplacementEligible, false);
+  assert.equal(partialResult.internal.recoveryScope, 'none');
+
+  const unknownKey = await makeV2(fixtureData());
+  unknownKey.coverage.localStorage.unknownKeys = ['gx.…data'];
+  unknownKey.coverage.localStorage.skippedKeys = 1;
+  unknownKey.integrity.counts = validator.recomputeCounts(unknownKey.data);
+  unknownKey.integrity.dataHash = await validator.hashCanonical(unknownKey.data);
+  unknownKey.integrity.manifestHash = await validator.hashCanonical({
+    app: unknownKey.app, formatVersion: unknownKey.formatVersion, dataSchemaVersion: unknownKey.dataSchemaVersion,
+    backupId: unknownKey.backupId, createdAt: unknownKey.createdAt, coverage: unknownKey.coverage,
+    counts: unknownKey.integrity.counts, dataHash: unknownKey.integrity.dataHash,
+    canonicalization: unknownKey.integrity.canonicalization
+  });
+  const unknownResult = await validator.validateBackup(unknownKey);
+  assert.equal(unknownResult.ok, true);
+  assert.equal(unknownResult.fullReplacementEligible, false);
+  assert.ok(unknownResult.internal.warnings.some(item => item.code === 'unknownKey'));
+
+  const duplicateChapter = await makeV2(fixtureData());
+  duplicateChapter.data.bookChapters.push({ ...duplicateChapter.data.bookChapters[0] });
+  await expectError(duplicateChapter, 'duplicateChapterId');
+
+  const duplicateKey = await makeV2(fixtureData());
+  duplicateKey.data.localStorage.push({ key: 'gx.course', value: 'other' });
+  await expectError(duplicateKey, 'duplicateLocalStorageKey');
+
+  const dangling = await makeV2(fixtureData());
+  dangling.data.localStorage.find(row => row.key === 'gx.prog.math').value = { 'missing.md#0': 2 };
+  await expectError(dangling, 'dataHashMismatch');
+  const danglingValidHash = await makeV2(dangling.data);
+  const danglingResult = await validator.validateBackup(danglingValidHash);
+  assert.equal(danglingResult.ok, false);
+  assert.ok(danglingResult.errors.some(item => item.code === 'danglingReference'));
+
+  const badImage = await makeV2(fixtureData());
+  badImage.data.localStorage.find(row => row.key === 'gx.msgs.math').value[0].img = 'data:image/png;base64,invalid!';
+  await expectError(badImage, 'dataHashMismatch');
+  const badImageValidHash = await makeV2(badImage.data);
+  await expectError(badImageValidHash, 'invalidAttachment');
+
+  const missingAttachment = await makeV2(fixtureData());
+  missingAttachment.data.localStorage.find(row => row.key === 'gx.msgs.math').value[0].attachmentId = 'image-1';
+  const missingAttachmentValidHash = await makeV2(missingAttachment.data);
+  await expectError(missingAttachmentValidHash, 'missingAttachment');
+
+  const huge = await makeV2(fixtureData());
+  huge.data.localStorage.find(row => row.key === 'gx.msgs.math').value[0].img =
+    'data:image/png;base64,' + 'A'.repeat(100);
+  const hugeResult = await validator.validateBackup(huge, { limits: { maxAttachmentBytes: 10 } });
+  assert.equal(hugeResult.ok, false);
+  assert.ok(hugeResult.errors.some(item => item.code === 'attachmentTooLarge'));
+
+  const v1 = {
+    app: 'ai-study-buddy',
+    ver: 1,
+    at: '2026-11-29T00:00:00.000Z',
+    data: {
+      'gx.course': JSON.stringify('math'),
+      'gx.msgs.math': JSON.stringify([{ r: 'user', c: 'V1 消息' }]),
+      'gx.cfg': JSON.stringify({ prov: 'custom', model: 'old-model', key: 'do-not-restore' }),
+      'gx.key': JSON.stringify('old-key')
+    }
+  };
+  const v1Result = await validator.validateBackup(v1);
+  assert.equal(v1Result.ok, true);
+  assert.equal(v1Result.fullReplacementEligible, false);
+  assert.equal(v1Result.internal.recoveryScope, 'localStorage');
+  assert.equal(Object.prototype.hasOwnProperty.call(v1Result.internal.data, 'bookChapters'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(v1Result.internal.data, 'videoCollections'), false);
+  assert.ok(v1Result.internal.credentialExclusions.length >= 1);
+  assert.ok(v1Result.internal.warnings.some(item => item.code === 'v1IndexedDbMissing'));
+
+  const v1WithPrecheck = await validator.validateBackup(v1, {
+    currentIndexedDB: { bookChapters: [], videoCollections: [] }
+  });
+  assert.equal(v1WithPrecheck.fullReplacementEligible, false);
+  assert.equal(v1WithPrecheck.internal.recoveryScope, 'localStorage');
+
+  await expectError({ app: 'ai-study-buddy', ver: 1, at: 'x', data: { 'gx.msgs': '{bad' } }, 'invalidV1Json');
+  await expectError({ app: 'ai-study-buddy', formatVersion: 3, dataSchemaVersion: 1 }, 'unsupportedVersion');
+  await expectError({ app: 'ai-study-buddy', formatVersion: 2, dataSchemaVersion: 1 }, 'missingRequiredField');
+  await expectError({ app: 'ai-study-buddy', formatVersion: 2, dataSchemaVersion: 1, data: BigInt(1) }, 'invalidJson');
+
+  console.log('通过：V1/V2 格式、双哈希、canonical JSON、counts、coverage、键名、引用、附件、凭证和大小验证');
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

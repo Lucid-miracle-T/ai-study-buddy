@@ -246,6 +246,7 @@ node tests/test_lite.js          # 显式部署配置、子路径与根路径、
 node tests/test_site_config_regressions.js # 保留同名教材和关联记录，保留配置回退前的群聊成员
 node tests/test_sample.js        # 两册示例、首访加载、显式开启与手动加入
 node tests/test_backup_whitelist_audit.js # LS.g/LS.s、直接 localStorage、动态 gx.* 和 IndexedDB objectStore 白名单审计
+node tests/test_backup_validator.js   # V1/V2 纯数据解析、双哈希、引用、附件和凭证验证
 ```
 
 手动教材导入与完整数据导出的回归测试使用 Chromium 原生 IndexedDB。本地测试覆盖根路径与子路径，包含数据冲突、实际文件下载和故障注入。
@@ -286,6 +287,12 @@ node scripts/probe_scroll.mjs http://127.0.0.1:8899/index.html
 `coverage` 分别记录三类存储的读取结果。`complete` 表示完成读取，`partial` 表示只读到部分有效记录，`missing` 表示数据库或表缺失，`unreadable` 表示读取失败。`[]` 表示已完整检查且为空。对应的 `data` 字段缺失表示未获得可用数据，数量写为 `null`。`coverage.localStorage.unknownKeys` 保存未知 `gx.*` 键的脱敏名称。`integrity.dataHash` 是 `canonicalJson(data)` 的 UTF-8 SHA-256。`canonicalJson` 会递归按键排序，保留数组顺序，处理 `null`、布尔值、有限数字和字符串，并拒绝循环、BigInt、函数、undefined、Symbol、Infinity、NaN、Date、Blob 等值。`integrity.manifestHash` 是以下 manifest 的 UTF-8 SHA-256：应用标识、格式版本、数据版本、backupId、createdAt、coverage、counts、dataHash 和规范化算法标识。两个哈希都不包含 `integrity` 自身。校验使用浏览器 Web Crypto。导出模块会检查共享写入版本和每个标签页的进行中标记。预览读取期间或点击下载前发现变化时会废弃预览并且不生成文件。读取和下载仍然不构成跨 localStorage、gxbook.ch、gxvid.vid 的原子事务，其他标签页应避免在导出期间更新数据。
 
 同步标记写入失败时，业务写入会失败关闭。revision 提交失败时，已完成的业务写入会留下 pending 标记，导出会失败关闭。超过 120 秒的 pending 仍按遗留同步状态处理，页面崩溃产生的遗留标记不会自动清除。旧版本页面没有这套标记，无法可靠追踪其写入，导出不会虚构已解决该限制。白名单审计测试位于 `tests/test_backup_whitelist_audit.js`，发现新的持久化键时会失败并指出缺失键。
+
+## 备份解析与验证器
+
+`backup-validator.js` 是纯数据模块。`validateBackup(input, options)` 接收 JSON 字符串或内存对象，返回来源格式、统一 `internal` 候选、coverage、重新计算的 counts、双哈希结果、凭证排除、错误和警告。模块不引用 `window`、localStorage、IndexedDB、网络或文件下载。
+
+V1 只生成 localStorage 范围候选。教材章节和网课合集字段保持缺失，验证结果会明确标记 `v1Format`，不会用空数组冒充已检查为空。传入 `options.currentIndexedDB` 可以记录当前设备 IndexedDB 预检，但 V1 永远不会获得完整三库替换资格。V2 要求 `formatVersion: 2`、`dataSchemaVersion: 1`、`recursive-key-sorted-json-v1`、dataHash、manifestHash、counts 和三个存储区域的完整 coverage。重复键、重复 ID、非法引用、非法题图、超大附件、未知未来版本和不支持的数据类型都会阻止完整替换候选生成。验证器不会写入或修改任何原始对象。
 
 原始 PDF/EPUB 和视频源文件没有持久化，附件保留的是浏览器已保存的图片版本。旧版 `gx.meth` 会先以稳定 ID `legacy-method-v1` 归档到 `gx.meth.archive`，归档写入并读回确认成功后才删除旧键。归档失败会保留旧键。旧版 `gx.msgs` 只有在新键写入并读回一致后才删除，写入失败会保留原键。导出排除已知凭证字段和自定义连接配置，保留服务商与模型偏好。发现疑似凭证时暂停下载。自由文本、图片和任意新字段中的隐私信息仍需自行检查。JSON 文件包含学习记录和图片，未加密。
 
