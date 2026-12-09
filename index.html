@@ -1280,6 +1280,7 @@ body.mobile .gd-row button{margin-left:auto}
         <button class="sm" id="gen">把本轮变闪卡</button>
         <button class="sm" id="exp2">导出笔记</button>
         <button class="sm" id="teachExpOpen" title="打开最小教学回合实验，不替换普通课堂">教学实验</button>
+        <button class="sm" id="teachNodeOpen" title="按知识点进行诊断 → 讲解 → 检查的教学回合">知识点教学</button>
         <span class="sp"></span>
         <button class="sm" id="clr">清空会话</button>
       </div>
@@ -1289,6 +1290,21 @@ body.mobile .gd-row button{margin-left:auto}
         <div id="teachExpLog" style="max-height:260px;overflow:auto;background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:8px;margin:6px 0"></div>
         <div style="display:flex;gap:6px;align-items:flex-end"><textarea id="teachExpInput" rows="2" placeholder="回答诊断或检查问题"></textarea><button class="sm pri" id="teachExpSend">发送</button><button class="sm" id="teachExpStop">结束本轮</button></div>
         <div style="font-size:11px;color:var(--tx3);margin-top:5px">实验回合只保存在内存中，刷新后不会恢复，也不会写入新的数据键。</div>
+      </div>
+      <div id="teachNode" hidden style="margin:8px 10px;border:1px solid var(--blue-line);border-radius:10px;background:var(--blue-bg);padding:10px">
+        <div style="display:flex;gap:8px;align-items:center"><b>知识点教学</b><span class="tag" id="teachNodeState">未开始</span><span class="sp"></span><button class="sm" id="teachNodeClose">关闭</button></div>
+        <div id="teachNodeMeta" style="font-size:11px;color:var(--tx2);margin:6px 0"></div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0">
+          <span class="tag" id="teachNodeCourse">未载入</span>
+          <select id="teachNodeSelect" class="sm2" style="max-width:280px"></select>
+          <button class="sm pri" id="teachNodeStart">开始一节</button>
+          <button class="sm" id="teachNodeNext" hidden>进入本节 →</button>
+          <span class="tag" id="teachNodeMastery">—</span>
+        </div>
+        <div id="teachNodeLog" style="max-height:300px;overflow:auto;background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:8px;margin:6px 0"></div>
+        <div id="teachNodeQuestion" hidden style="border:1px dashed var(--blue-line);border-radius:8px;padding:8px;margin:6px 0;background:var(--bg)"></div>
+        <div style="display:flex;gap:6px;align-items:flex-end"><textarea id="teachNodeInput" rows="2" placeholder="回答诊断或检查问题"></textarea><button class="sm pri" id="teachNodeSend">发送</button><button class="sm" id="teachNodeStop">结束本轮</button></div>
+        <div style="font-size:11px;color:var(--tx3);margin-top:5px">证据保存到本机 gxv2.evidence，并随完整导出备份；本轮对话不写入普通课堂。外部前置诊断在进入本节前进行。</div>
       </div>
       <div id="msgs"><div class="wrap" id="mw"></div></div>
       <div id="symbar"><div class="wrap">
@@ -1773,6 +1789,8 @@ body.mobile .gd-row button{margin-left:auto}
 <script src="ai-transport.js"></script>
 <script src="tutor-protocol.js"></script>
 <script src="teaching-turn.js"></script>
+<script src="knowledge-model.js"></script>
+<script src="teaching-engine.js"></script>
 <script>
 const P='gx.';
 /* ---------- cross-tab write coordination ----------
@@ -4958,6 +4976,580 @@ onId('teachExpStop',function(){if(TEACH_EXP){
   teachExpWrite('系统','本轮已停止，不写入掌握状态。');teachExpRender();
 }});
 onId('teachExpSend',teachExpSend);
+/* ---------- V2 知识点教学：诊断 → 讲解 → 检查 → 证据 ----------
+   阶段 5 的统一教学回合入口。普通课堂仍走 ask()；本面板只复用 requestAI
+   传输层和知识模型，证据写入 gxv2.evidence，对话不写入 gx.*。 */
+const V2_CONTENT_ROOT='content/大学数学/';
+const V2_EVIDENCE_KEY='evidence';
+let V2_KNOWLEDGE=null, V2_LOADING=null, V2_ERROR='';
+let TEACH_NODE=null;
+let NERDAMER_LOADING=null;
+let EVIDENCE_WARNED=false;
+
+function v2Id(prefix){return prefix+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8)}
+
+function loadV2Knowledge(){
+  if(V2_KNOWLEDGE)return Promise.resolve(V2_KNOWLEDGE);
+  if(V2_LOADING)return V2_LOADING;
+  if(typeof KnowledgeModel==='undefined'||typeof TeachingEngine==='undefined'){
+    V2_ERROR='知识模型或教学引擎模块未载入';
+    return Promise.reject(new Error(V2_ERROR));
+  }
+  if(location.protocol==='file:'){
+    V2_ERROR='浏览器在 file:// 下禁止读取内容文件，请通过 HTTP 打开本站';
+    return Promise.reject(new Error(V2_ERROR));
+  }
+  V2_ERROR='';
+  V2_LOADING=siteRequest(V2_CONTENT_ROOT+'subject.json',function(r){return r.json()})
+    .then(function(subject){
+      const nodes={};
+      return Promise.all(subject.courses.map(function(course){
+        return siteRequest(V2_CONTENT_ROOT+course.node_file,function(r){return r.json()})
+          .then(function(file){nodes[course.id]=file.nodes});
+      })).then(function(){
+        return Promise.all([
+          siteRequest(V2_CONTENT_ROOT+'items.json',function(r){return r.json()}),
+          siteRequest(V2_CONTENT_ROOT+'diagnostics.json',function(r){return r.json()})
+        ]);
+      }).then(function(extra){
+        V2_KNOWLEDGE=KnowledgeModel.createModel(subject,nodes,extra[0],extra[1]);
+        return V2_KNOWLEDGE;
+      });
+    })
+    .catch(function(error){
+      V2_KNOWLEDGE=null;V2_LOADING=null;
+      V2_ERROR=String(error&&error.message||error);
+      throw error;
+    });
+  return V2_LOADING;
+}
+
+function readEvidence(){
+  const raw=LS2.g(V2_EVIDENCE_KEY,null);
+  if(raw==null)return {version:1,items:[]};
+  const normalized=TeachingEngine.normalizeEvidenceStore(raw);
+  if(!normalized.valid){
+    if(!EVIDENCE_WARNED){EVIDENCE_WARNED=true;toast('学习证据格式无法识别，原数据未覆盖；本轮不会写入新证据')}
+    return null;
+  }
+  if(normalized.dropped&&!EVIDENCE_WARNED){
+    EVIDENCE_WARNED=true;toast('有 '+normalized.dropped+' 条学习证据损坏，已跳过');
+  }
+  return normalized.store;
+}
+function evidenceItems(){
+  const store=readEvidence();
+  return store?store.items:[];
+}
+function writeEvidence(record){
+  const store=readEvidence();
+  if(!store){toast('学习证据库无法读取，本轮结果未保存');return false}
+  if(store.items.length>=TeachingEngine.EVIDENCE_LIMIT){
+    toast('学习证据已满 '+TeachingEngine.EVIDENCE_LIMIT+' 条；先导出备份并清理后再继续');
+    return false;
+  }
+  if(!LS2.s(V2_EVIDENCE_KEY,{version:TeachingEngine.EVIDENCE_VERSION,items:store.items.concat([record])})){
+    toast('学习证据写入失败，本轮结果未保存');return false;
+  }
+  return true;
+}
+
+function v2Mastery(node,items){
+  return TeachingEngine.masteryFor(typeof items==='undefined'?evidenceItems():items,node);
+}
+function v2MasteryText(node,items){
+  const m=v2Mastery(node,items);
+  if(node.type!=='procedure')return '待定性评定';
+  if(m.status==='mastered')return '已掌握 · 均分 '+m.average.toFixed(2);
+  return '证据 '+m.count+'/'+TeachingEngine.MASTERY_WINDOW
+    +(m.count>=TeachingEngine.MASTERY_WINDOW?' · 均分 '+m.average.toFixed(2):'');
+}
+function v2CourseId(){
+  if(!V2_KNOWLEDGE)return '';
+  const p=profileGet();
+  const wanted=p&&p.course;
+  if(wanted&&V2_KNOWLEDGE.courses[wanted])return wanted;
+  return V2_KNOWLEDGE.subject.courses[0]?V2_KNOWLEDGE.subject.courses[0].id:'';
+}
+function v2Nodes(){
+  if(!V2_KNOWLEDGE)return [];
+  const course=V2_KNOWLEDGE.courses[v2CourseId()];
+  return course?course.topoOrder.map(function(id){return V2_KNOWLEDGE.byId[id]}):[];
+}
+function v2SelectedNode(){
+  if(!V2_KNOWLEDGE)return null;
+  const select=$('teachNodeSelect');
+  return select&&select.value?V2_KNOWLEDGE.byId[select.value]||null:null;
+}
+
+function v2RenderPanel(){
+  const courseEl=$('teachNodeCourse'),select=$('teachNodeSelect'),start=$('teachNodeStart'),meta=$('teachNodeMeta');
+  const p=profileGet();
+  if(meta)meta.textContent=p?('学习档案：'+profileLabel(p)):'学习档案未设置（使用第一门课程）';
+  if(!V2_KNOWLEDGE){
+    if(courseEl)courseEl.textContent=V2_ERROR||'内容未载入';
+    if(select)select.innerHTML='';
+    if(start)start.disabled=true;
+    v2Render();
+    return;
+  }
+  const course=V2_KNOWLEDGE.courses[v2CourseId()];
+  if(courseEl)courseEl.textContent=course?course.name:'未找到课程';
+  if(select){
+    const previous=select.value;
+    const items=evidenceItems();
+    select.innerHTML=v2Nodes().map(function(node){
+      return '<option value="'+esc(node.id)+'">'+esc(node.name+' · '+v2MasteryText(node,items))+'</option>';
+    }).join('');
+    if(previous&&V2_KNOWLEDGE.byId[previous])select.value=previous;
+    else{
+      const next=v2Nodes().filter(function(node){return v2Mastery(node,items).status!=='mastered'})[0]||v2Nodes()[0];
+      if(next)select.value=next.id;
+    }
+    select.disabled=!!TEACH_NODE;
+  }
+  if(start)start.disabled=!!TEACH_NODE;
+  v2UpdateMastery();
+  v2Render();
+}
+function v2UpdateMastery(){
+  const node=v2SelectedNode(),el=$('teachNodeMastery');
+  if(!el)return;
+  if(!node){el.textContent='—';return}
+  const items=evidenceItems();
+  el.textContent=v2MasteryText(node,items);
+  const select=$('teachNodeSelect');
+  if(select){
+    const option=select.querySelector('option[value="'+node.id+'"]');
+    if(option)option.textContent=node.name+' · '+v2MasteryText(node,items);
+  }
+}
+function v2Render(){
+  const s=TEACH_NODE;
+  const input=$('teachNodeInput'),send=$('teachNodeSend'),start=$('teachNodeStart'),next=$('teachNodeNext'),select=$('teachNodeSelect');
+  if(!s){
+    if(input)input.disabled=false;
+    if(send)send.disabled=false;
+    if(start)start.disabled=!V2_KNOWLEDGE;
+    if(select)select.disabled=false;
+    if(next)next.hidden=true;
+    return;
+  }
+  const busy=!!s.controller;
+  const state=s.turn?s.turn.view().state:s.phase;
+  const waiting=s.phase==='diagnostics'
+    ||state==='awaiting_diagnosis_answer'
+    ||state==='awaiting_check_answer'
+    ||state==='awaiting_recheck_answer';
+  if(input)input.disabled=busy||!waiting;
+  if(send)send.disabled=busy||!waiting;
+  if(start)start.disabled=true;
+  if(select)select.disabled=true;
+  if(next)next.hidden=s.phase!=='diagnostic_summary';
+}
+function v2Log(role,textValue){
+  const box=$('teachNodeLog');if(!box)return;
+  const div=document.createElement('div');div.style.margin='5px 0';
+  const body=typeof md==='function'?md(String(textValue||'')):esc(String(textValue||''));
+  div.innerHTML='<b style="color:'+(role==='我'?'#185FA5':role==='系统'?'#8A6D3B':'#3B6E4F')+'">'+esc(role)+'</b>：'+body;
+  box.appendChild(div);box.scrollTop=box.scrollHeight;
+}
+function v2SetState(label){
+  if(TEACH_NODE)TEACH_NODE.stateLabel=label;
+  const el=$('teachNodeState');if(el)el.textContent=label;
+}
+function v2EndUI(label,message){
+  if(message)v2Log('系统',message);
+  v2SetState(label);
+  TEACH_NODE=null;
+  v2Render();
+  v2RenderPanel();
+}
+
+function v2ShowQuestion(spec,label){
+  const box=$('teachNodeQuestion');if(!box||!spec)return;
+  const options=spec.type==='mcq'&&spec.options.length
+    ?'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">'+spec.options.map(function(opt,index){
+      return '<button type="button" class="sm" data-v2opt="'+esc(opt)+'">'+String.fromCharCode(65+index)+'. '+esc(opt)+'</button>';
+    }).join('')+'</div>':'';
+  box.innerHTML='<div style="font-size:11px;color:var(--tx3)">'+esc(label||'检查题')+' · '+esc(spec.type)+' · 难度 '+esc(spec.difficulty)+'</div>'
+    +'<div style="margin:4px 0">'+(typeof md==='function'?md(spec.prompt):esc(spec.prompt))+'</div>'+options;
+  box.hidden=false;
+  Array.prototype.forEach.call(box.querySelectorAll('[data-v2opt]'),function(btn){
+    btn.onclick=function(){
+      const input=$('teachNodeInput');if(!input)return;
+      input.value=btn.getAttribute('data-v2opt');input.focus();
+    };
+  });
+}
+
+function loadNerdamer(){
+  if(window.nerdamer)return Promise.resolve(true);
+  if(NERDAMER_LOADING)return NERDAMER_LOADING;
+  NERDAMER_LOADING=new Promise(function(resolve){
+    const script=document.createElement('script');
+    script.src='https://cdn.jsdelivr.net/npm/nerdamer@2.1.0/dist/bundle.js';
+    script.integrity='sha384-mlFq7Aya0eQQs98NsD6TfjSuaj6ZLHPDuiBZMGLAJjt7989FdldSyhLf2fpuyivm';
+    script.crossOrigin='anonymous';
+    script.onload=function(){resolve(!!window.nerdamer)};
+    script.onerror=function(){resolve(false)};
+    document.head.appendChild(script);
+  });
+  return NERDAMER_LOADING;
+}
+function symbolicEqual(a,b){
+  if(!window.nerdamer)return null;
+  try{return window.nerdamer.simplify('('+a+')-('+b+')').text()==='0'}catch(e){return null}
+}
+
+function v2Packet(action,learnerText,instruction){
+  const s=TEACH_NODE;
+  const node=s.node;
+  const course=V2_KNOWLEDGE.courses[s.courseId];
+  const diagnosticSummary=s.diagResults.length
+    ?s.diagResults.map(function(r){return r.prerequisite+'：'+r.result}).join('；')
+    :'无';
+  const prerequisites=node.prerequisite_ids.map(function(id){
+    const p=V2_KNOWLEDGE.byId[id];return p?id+' '+p.name:id;
+  }).join('、')||'无';
+  const hasBank=!!TeachingEngine.pickItem(V2_KNOWLEDGE,node.id,evidenceItems());
+  const question=s.spec
+    ?'\n【本回合已冻结的检查题（不要改写，不要提前给答案）】\n'+s.spec.prompt
+      +(s.spec.options.length?'\n选项：'+s.spec.options.join(' / '):'')
+    :(hasBank
+      ?'\n本节检查题由程序从题库选择，讲解后单独展示；不要自己出检查题。'
+      :'\n本节没有题库题；请在 explain 响应里按下面的格式给出一个 question，程序会校验并冻结；讲解后不要给答案。');
+  const protocol='\n\n【V2 知识点教学回合 · 最高优先级】\n'
+    +'这一轮不是普通开放课堂；与上面的模式、节奏或输出格式冲突时，以本段为准。\n'
+    +'课程：'+course.name+'\n知识点：'+node.id+' '+node.name+'\n类型：'+node.type+'；难度：'+node.difficulty+'\n学习目标：'+node.learning_objective+'\n内部前置：'+prerequisites+'\n外部前置诊断：'+diagnosticSummary+'\n'
+    +question+'\n'
+    +'规则：一次只做一个动作；不要宣布学生已经掌握；不要给最终答案；不要虚构教材 sourceRef，模型题目固定写 model-generated。\n'
+    +'回复末尾必须放一个 <tutor-protocol> JSON </tutor-protocol> 块：\n'
+    +'{"protocolVersion":"tutor-protocol-v1","action":"diagnose|explain|check|repair|needs_clarification|completed","message":"学生可见文本","suggestedAction":"probe|clarify|confront|scaffold|confirm","modelAssessment":{"result":"correct|incorrect|partial|unknown|ungraded","reason":"","evidence":""}}\n'
+    +'只有当前请求要求你“出检查题”且本节没有题库题时，才在 JSON 里增加 question：\n'
+    +'{"questionId":"model-<随机串>","knowledgeNodeId":"'+node.id+'","type":"mcq|numeric|symbolic|free_response","prompt":"题干","options":[],"expectedAnswer":"答案键","rubric":"评分要点","difficulty":1,"sourceRefs":["model-generated"],"verification":"deterministic|none"}\n'
+    +'question 必须能被程序确定性判分；不能确定性判分时 verification 用 none，程序会记 ungraded。\n'
+    +'当前请求：'+instruction+'\n';
+  const history=s.history.slice(-8).map(function(m){return {role:m.role,content:m.content}});
+  return [{role:'system',content:sysMsg()+protocol}]
+    .concat(history)
+    .concat([{role:'user',content:learnerText||'请开始。'}]);
+}
+
+async function v2Request(action,learnerText,expectedActions,purpose,instruction){
+  const s=TEACH_NODE;
+  if(!s||!s.turn)return;
+  if(s.controller)try{s.controller.abort()}catch(e){}
+  const requestId=v2Id('req');s.activeRequest=requestId;
+  const ac=new AbortController();s.controller=ac;
+  v2SetState('生成中…');v2Render();
+  try{
+    const raw=await requestAI(v2Packet(action,learnerText,instruction),{signal:ac.signal,temp:0.2,
+      onUsage:function(u){ST.i+=u.prompt_tokens||0;ST.o+=u.completion_tokens||0;LS.s('stats',ST)}});
+    if(!TEACH_NODE||TEACH_NODE!==s||s.activeRequest!==requestId)return;
+    if(s.turn.isTerminal())return;
+    const parsed=TeachingEngine.parseTutorResponse(raw,{nodeId:s.node.id});
+    const expected=[].concat(expectedActions);
+    if(!parsed.ok||expected.indexOf(parsed.protocol.action)<0){
+      v2Log('伙伴',parsed.visibleMessage||'本轮教学格式无法确认，已安全停止。');
+      s.turn.stop('protocol-invalid');
+      v2EndUI('安全停止','教学协议无法确认，本轮不写证据、不判定掌握。');
+      return;
+    }
+    v2Handle(parsed.protocol,purpose);
+  }catch(error){
+    if(String(error&&error.name)==='AbortError')return;
+    if(TEACH_NODE===s&&s.activeRequest===requestId){
+      v2Log('系统','教学请求失败，未推进状态：'+String(error&&error.message||error));
+      s.turn.fail('request-failed');
+      v2EndUI('技术失败','请求失败，本轮不判定掌握。');
+    }
+  }finally{
+    if(TEACH_NODE===s&&s.activeRequest===requestId){s.controller=null;v2Render()}
+  }
+}
+
+function v2Handle(protocol,purpose){
+  const s=TEACH_NODE;if(!s)return;
+  if(purpose==='start'){
+    s.turn.showDiagnosisQuestion();
+    s.history.push({role:'assistant',content:protocol.message});
+    v2Log('伙伴',protocol.message);
+    v2SetState('等待诊断回答');
+    v2Render();return;
+  }
+  if(purpose==='assess'){v2HandleAssess(protocol);return}
+  if(purpose==='repair'){
+    s.history.push({role:'assistant',content:protocol.message});
+    v2Log('伙伴',protocol.message);
+    s.turn.beginRepair();
+    v2ShowQuestion(s.spec,'重新检查同一道题');
+    v2SetState('等待重新回答');
+    v2Render();return;
+  }
+  if(purpose==='clarify'){
+    s.history.push({role:'assistant',content:protocol.message});
+    v2Log('伙伴',protocol.message);
+    s.turn.continueAfterClarification();
+    v2ShowQuestion(s.spec,'请把同一道题答得更明确');
+    v2SetState('等待重新回答');
+    v2Render();
+  }
+}
+
+function v2HandleAssess(protocol){
+  const s=TEACH_NODE;if(!s||!s.turn)return;
+  const latest=s.history[s.history.length-1];
+  const studentText=latest&&latest.role==='user'?latest.content:'';
+  const choice=TeachingEngine.chooseSocraticAction({
+    modelAssessment:protocol.modelAssessment?protocol.modelAssessment.result:'unknown',
+    modelSuggestion:protocol.suggestedAction,
+    scaffoldCount:s.turn.view().scaffoldCount,
+    clarificationCount:(s.diagClarifyCount||0)+s.turn.view().clarificationCount,
+    studentText:studentText,
+    hasPriorStudentText:s.history.filter(function(m){return m.role==='user'}).length>1
+  });
+  if(choice.action==='stop'){
+    v2Log('伙伴',protocol.message);
+    s.history.push({role:'assistant',content:protocol.message});
+    s.turn.stop('socratic-exhausted');
+    v2EndUI('已停止','提示机会已用完，本轮停止，不判定掌握。');return;
+  }
+  if(choice.action==='confirm'){
+    let spec=null;
+    const item=TeachingEngine.pickItem(V2_KNOWLEDGE,s.node.id,evidenceItems());
+    if(item)spec=TeachingEngine.buildSpecFromItem(item);
+    else if(protocol.question)spec=protocol.question;
+    if(!spec){
+      v2Log('伙伴',protocol.message);
+      s.history.push({role:'assistant',content:protocol.message});
+      s.turn.stop('missing-check-question');
+      v2EndUI('安全停止','本节没有可用的检查题，已安全停止；不判定掌握。');return;
+    }
+    s.spec=spec;
+    s.turn.beginExplain();
+    s.turn.finishExplain();
+    s.history.push({role:'assistant',content:protocol.message});
+    v2Log('伙伴',protocol.message);
+    v2ShowQuestion(spec,'检查题');
+    s.phase='check';s.questionAt=Date.now();
+    v2SetState('等待检查回答');
+    v2Log('系统','检查题已冻结；作答后由程序判分，不采用模型自评。');
+    v2Render();return;
+  }
+  if(choice.action==='clarify')s.diagClarifyCount=(s.diagClarifyCount||0)+1;
+  if(choice.action==='scaffold')s.turn.markScaffold();
+  s.turn.continueDiagnosis();
+  s.history.push({role:'assistant',content:protocol.message});
+  v2Log('伙伴',protocol.message);
+  v2Log('系统','动作：'+choice.action+'（'+choice.source+' / '+choice.basis+'）。');
+  v2SetState(choice.action==='confront'?'指出矛盾':choice.action==='scaffold'?'脚手架提示':'追问');
+  v2Render();
+}
+
+async function v2SubmitCheck(answer){
+  const s=TEACH_NODE;if(!s||!s.turn||!s.spec)return;
+  if(s.spec.type==='symbolic'&&s.spec.verification==='deterministic'){
+    v2SetState('加载符号判分…');
+    await loadNerdamer();
+  }
+  if(TEACH_NODE!==s)return;
+  s.turn.receiveCheckAnswer(answer);
+  const graded=TeachingEngine.gradeAnswer(s.spec,answer,{symbolicEqual:symbolicEqual});
+  const hints=s.turn.view().scaffoldCount;
+  const attempt=s.turn.view().attemptCount;
+  const record=TeachingEngine.buildEvidenceRecord({
+    courseId:s.courseId,nodeId:s.node.id,knowledgeNodeId:s.node.id,
+    questionId:s.spec.questionId,result:graded.result,verifiedBy:graded.verifiedBy,
+    errorType:'none',hintsUsed:hints,independent:hints===0&&attempt===1,
+    attemptCount:attempt,source:'practice',sessionId:s.binding.learningSessionId,
+    turnId:s.turn.binding.turnId,modelAssessment:null,
+    answer:answer,question:s.spec,createdAt:new Date().toISOString()
+  });
+  const saved=writeEvidence(record);
+  s.history.push({role:'user',content:answer});
+  v2Log('我',answer);
+  v2Log('系统','程序判分：'+graded.result+'（'+graded.basis+'）'+(saved?'，证据已保存。':'，证据未保存。'));
+  const view=s.turn.applyGradedResult(graded.result);
+  v2UpdateMastery();
+  if(view.state==='completed'){
+    v2EndUI('已完成 · 证据已保存','本节教学回合完成。');
+    return;
+  }
+  if(view.state==='repairing'){
+    v2SetState('修复中');
+    await v2Request('repair',answer,'repair','repair','只修复刚才的同一个检查点：指出错在哪，不要换题，不要直接给出最终答案。');
+    return;
+  }
+  if(view.state==='needs_clarification'){
+    v2SetState('需要澄清');
+    await v2Request('needs_clarification',answer,'needs_clarification','clarify','程序无法独立判分。请只追问同一个检查点，要求学生给出更明确的计算或步骤；不要换题。');
+    return;
+  }
+  v2EndUI('已停止','本轮安全停止：修复机会已用完或无法判分，不判定掌握。');
+}
+
+function v2SubmitDiagnostic(answer){
+  const s=TEACH_NODE;if(!s)return;
+  const current=s.diagQueue[s.diagIndex];
+  const spec=s.diagSpecs[s.diagIndex];
+  const graded=TeachingEngine.gradeAnswer(spec,answer,{symbolicEqual:symbolicEqual});
+  const nodeId=TeachingEngine.externalNodeId(s.courseId,current.prerequisite);
+  const record=TeachingEngine.buildEvidenceRecord({
+    courseId:s.courseId,nodeId:nodeId,knowledgeNodeId:nodeId,
+    questionId:spec.questionId,result:graded.result,verifiedBy:graded.verifiedBy,
+    errorType:'none',hintsUsed:0,independent:true,attemptCount:1,source:'diagnostic',
+    sessionId:CURS||'v2-free',turnId:'',modelAssessment:null,
+    answer:answer,question:spec,createdAt:new Date().toISOString()
+  });
+  const saved=writeEvidence(record);
+  v2Log('我',answer);
+  v2Log('系统','外部前置「'+current.prerequisite+'」：'+graded.result+'（'+graded.basis+'）'
+    +(saved?'，诊断证据已保存。':'，诊断证据未保存。'));
+  s.diagResults.push({prerequisite:current.prerequisite,result:graded.result});
+  s.diagIndex+=1;
+  if(s.diagIndex<s.diagQueue.length)v2ShowDiagnostic();
+  else v2FinishDiagnostics();
+}
+
+function v2ShowDiagnostic(){
+  const s=TEACH_NODE;if(!s)return;
+  const current=s.diagQueue[s.diagIndex];
+  if(!current){v2FinishDiagnostics();return}
+  s.phase='diagnostics';
+  s.spec=s.diagSpecs[s.diagIndex];
+  v2SetState('外部前置诊断 '+(s.diagIndex+1)+'/'+s.diagQueue.length);
+  v2ShowQuestion(s.spec,'外部前置：'+current.prerequisite);
+  v2Log('系统','先确认前置「'+current.prerequisite+'」。');
+  v2Render();
+}
+function v2FinishDiagnostics(){
+  const s=TEACH_NODE;if(!s)return;
+  s.phase='diagnostic_summary';
+  s.spec=null;
+  const box=$('teachNodeQuestion');if(box)box.hidden=true;
+  const next=$('teachNodeNext');if(next)next.hidden=false;
+  const failed=s.diagResults.filter(function(r){return r.result!=='correct'});
+  if(failed.length)v2Log('系统','没通过的前置：'+failed.map(function(r){return r.prerequisite}).join('、')+'。进入本节后会先补讲。');
+  else v2Log('系统','外部前置诊断通过。');
+  v2SetState('诊断完成');
+  v2Render();
+}
+
+function v2BeginModel(){
+  const s=TEACH_NODE;
+  if(!s||s.phase!=='diagnostic_summary')return;
+  const next=$('teachNodeNext');if(next)next.hidden=true;
+  s.phase='diagnosing';s.spec=null;
+  const binding={
+    turnId:v2Id('turn'),requestId:v2Id('req'),learningSessionId:CURS||'v2-free',
+    courseKey:s.courseId,chapterId:s.node.id,knowledgeNodeId:s.node.id,
+    goal:s.node.learning_objective
+  };
+  s.turn=TeachingEngine.createTurn(binding);
+  s.binding=s.turn.binding;
+  s.turn.start();
+  v2Log('系统','进入「'+s.node.name+'」：先回答一个诊断问题。');
+  v2Request('diagnose','请提出一个诊断问题，不要先讲解完整答案，也不要给检查题。','diagnose','start',
+    '提出一个能暴露学生起点的问题；一次只问一个问题。');
+}
+
+function v2Start(){
+  if(TEACH_NODE){toast('本轮还没结束');return}
+  if(!V2_KNOWLEDGE){toast(V2_ERROR||'知识点内容还没载入');return}
+  const node=v2SelectedNode();if(!node){toast('先选一个知识点');return}
+  const courseId=v2CourseId();
+  const prerequisites=[];
+  node.external_prerequisites.forEach(function(p){if(prerequisites.indexOf(p)<0)prerequisites.push(p)});
+  const items=evidenceItems();
+  const due=[],skipped=[];
+  prerequisites.forEach(function(p){
+    if(TeachingEngine.diagnosticDue(items,courseId,p))due.push(p);else skipped.push(p);
+  });
+  const queue=due.map(function(p){
+    return {prerequisite:p,item:TeachingEngine.pickDiagnostic(V2_KNOWLEDGE,courseId,p,items)};
+  }).filter(function(entry){return !!entry.item});
+  const missing=due.filter(function(p){
+    return !queue.some(function(entry){return entry.prerequisite===p});
+  });
+  const specs=queue.map(function(entry){return TeachingEngine.buildSpecFromDiagnostic(entry.item)});
+  TEACH_NODE={
+    node:node,courseId:courseId,turn:null,binding:null,spec:null,
+    controller:null,activeRequest:null,phase:'diagnostics',
+    diagQueue:queue,diagSpecs:specs,diagIndex:0,diagResults:[],diagClarifyCount:0,
+    history:[],stateLabel:'准备诊断'
+  };
+  $('teachNodeLog').innerHTML='';
+  const qbox=$('teachNodeQuestion');if(qbox)qbox.hidden=true;
+  const next=$('teachNodeNext');if(next)next.hidden=true;
+  v2Log('系统','开始「'+node.name+'」。学习目标：'+node.learning_objective);
+  if(skipped.length)v2Log('系统','7 天内已通过，跳过诊断：'+skipped.join('、'));
+  if(missing.length)v2Log('系统','没有诊断题的外部前置：'+missing.join('、')+'（仅提示，不阻断）。');
+  v2RenderPanel();
+  if(queue.length)v2ShowDiagnostic();else v2FinishDiagnostics();
+}
+
+function v2Answer(textValue){
+  const s=TEACH_NODE;if(!s)return;
+  if(s.phase==='diagnostics'){v2SubmitDiagnostic(textValue);return}
+  if(!s.turn){toast('当前没有进行中的教学回合');return}
+  const state=s.turn.view().state;
+  if(state==='awaiting_diagnosis_answer'){v2SubmitDiagnosis(textValue);return}
+  if(state==='awaiting_check_answer'||state==='awaiting_recheck_answer'){v2SubmitCheck(textValue);return}
+  toast('当前教学回合不在等待回答状态');
+}
+function v2SubmitDiagnosis(answer){
+  const s=TEACH_NODE;if(!s||!s.turn)return;
+  s.turn.receiveDiagnosisAnswer(answer);
+  s.history.push({role:'user',content:answer});
+  v2Log('我',answer);
+  v2SetState('评估中…');
+  v2Request('explain',answer,['explain','diagnose'],'assess',
+    '评估学生的诊断回答，并按 suggestedAction 给出下一步：clarify/scaffold 时只追问或给小提示，不要给检查题；confirm 时给出一步讲解，检查题由程序展示或按规则生成。');
+}
+
+function v2Send(){
+  const s=TEACH_NODE,input=$('teachNodeInput');
+  if(!s||!input)return;
+  const value=input.value.trim();if(!value)return;
+  input.value='';
+  v2Answer(value);
+}
+function v2Stop(){
+  const s=TEACH_NODE;if(!s)return;
+  if(s.controller)try{s.controller.abort()}catch(e){}
+  s.controller=null;s.activeRequest=null;
+  if(s.turn&&!s.turn.isTerminal())s.turn.stop('user-stopped');
+  v2Log('系统','本轮已停止，不判定掌握。');
+  TEACH_NODE=null;
+  v2SetState('已停止');
+  v2Render();
+  v2RenderPanel();
+}
+function v2Close(){
+  if(TEACH_NODE)v2Stop();
+  const panel=$('teachNode');if(panel)panel.hidden=true;
+}
+function v2Open(){
+  const panel=$('teachNode');if(panel)panel.hidden=false;
+  v2SetState(TEACH_NODE?TEACH_NODE.stateLabel:'载入内容…');
+  loadV2Knowledge().then(function(){
+    v2RenderPanel();
+    if(!TEACH_NODE)v2SetState('就绪');
+  }).catch(function(error){
+    v2SetState('内容载入失败');
+    v2Log('系统','内容载入失败：'+String(error&&error.message||error)+'。');
+    v2RenderPanel();
+  });
+}
+onId('teachNodeOpen',v2Open);
+onId('teachNodeClose',v2Close);
+onId('teachNodeStart',v2Start);
+onId('teachNodeSend',v2Send);
+onId('teachNodeStop',v2Stop);
+onId('teachNodeNext',v2BeginModel);
+const V2_SELECT=$('teachNodeSelect');
+if(V2_SELECT)V2_SELECT.onchange=v2UpdateMastery;
 /* ---------- 课余 · 群聊 ----------
    原来的「自由问答」不再占一个课程标签，改成这里的多人闲聊室。
    消息单独存 gx.chat（不写 msgs.*，课堂 / 节 / 闪卡一律不受影响）；

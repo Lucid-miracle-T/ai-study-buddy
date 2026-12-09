@@ -13,7 +13,7 @@
     'gx.pace', 'gx.qden', 'gx.act', 'gx.sendkey', 'gx.fsz', 'gx.syma', 'gx.symt',
     'gx.tts', 'gx.ttsrate', 'gx.theme', 'gx.stats', 'gx.view', 'gx.guide.seen',
     'gx.hasbook', 'gx.wfilter', 'gx.cfg',
-    'gxv2.profile'
+    'gxv2.profile', 'gxv2.evidence'
   ]);
   const PREFIXES = [
     'gx.bkn.', 'gx.msgs.', 'gx.prog.', 'gx.ctx.', 'gx.csel.',
@@ -30,6 +30,12 @@
     'connectiontoken', 'privatekey', 'accesskey', 'accesskeyid',
     'accesskeysecret', 'accountkey', 'cookie', 'setcookie'
   ]);
+  const EVIDENCE_RESULTS = new Set(['correct', 'incorrect', 'partial', 'unknown', 'ungraded']);
+  const EVIDENCE_ERROR_TYPES = new Set(['conceptual', 'procedural', 'computational', 'reading', 'careless', 'none']);
+  const EVIDENCE_SOURCES = new Set(['diagnostic', 'practice', 'review', 'exam']);
+  const EVIDENCE_VERIFIED_BY = new Set(['deterministic', 'model', 'none']);
+  const QUESTION_TYPES = new Set(['mcq', 'numeric', 'symbolic', 'free_response']);
+  const EVIDENCE_LIMIT = 500;
   const DEFAULT_LIMITS = {
     maxJsonBytes: 50 * 1024 * 1024,
     maxAttachmentBytes: 8 * 1024 * 1024,
@@ -165,6 +171,133 @@
     return output;
   }
 
+  function validateQuestionShape(question, path, result) {
+    if (!isPlainObject(question)) {
+      result.errors.push(error('invalidEvidenceQuestion', path, '题目必须是对象'));
+      return;
+    }
+    for (const field of ['questionId', 'knowledgeNodeId', 'prompt']) {
+      if (typeof question[field] !== 'string' || !question[field].trim()) {
+        result.errors.push(error('invalidEvidenceQuestion', path + '.' + field, '题目缺少 ' + field));
+      }
+    }
+    if (!QUESTION_TYPES.has(question.type)) {
+      result.errors.push(error('invalidEvidenceQuestion', path + '.type', '题目类型非法'));
+    }
+    if (!Array.isArray(question.options) || question.options.some(option => typeof option !== 'string')) {
+      result.errors.push(error('invalidEvidenceQuestion', path + '.options', '选项必须是字符串数组'));
+    }
+    for (const field of ['expectedAnswer', 'rubric']) {
+      if (typeof question[field] !== 'string') {
+        result.errors.push(error('invalidEvidenceQuestion', path + '.' + field, field + ' 必须是字符串'));
+      }
+    }
+    if (!Number.isFinite(question.difficulty) || question.difficulty < 1 || question.difficulty > 3) {
+      result.errors.push(error('invalidEvidenceQuestion', path + '.difficulty', '难度必须是 1–3'));
+    }
+    if (!Array.isArray(question.sourceRefs) || question.sourceRefs.some(ref => typeof ref !== 'string')) {
+      result.errors.push(error('invalidEvidenceQuestion', path + '.sourceRefs', '来源必须是字符串数组'));
+    }
+    if (!EVIDENCE_VERIFIED_BY.has(question.verification)) {
+      result.errors.push(error('invalidEvidenceQuestion', path + '.verification', '判分方式非法'));
+    }
+  }
+
+  function validateEvidenceShape(draft, path, result) {
+    if (!isPlainObject(draft)) {
+      result.errors.push(error('invalidEvidenceRecord', path, '证据必须是对象'));
+      return;
+    }
+    for (const field of ['evidenceId', 'knowledgeNodeId']) {
+      if (typeof draft[field] !== 'string' || !draft[field].trim()) {
+        result.errors.push(error('invalidEvidenceRecord', path + '.' + field, '证据缺少 ' + field));
+      }
+    }
+    if (!EVIDENCE_RESULTS.has(draft.result)) {
+      result.errors.push(error('invalidEvidenceRecord', path + '.result', '判分结果非法'));
+    }
+    if (!EVIDENCE_ERROR_TYPES.has(draft.errorType)) {
+      result.errors.push(error('invalidEvidenceRecord', path + '.errorType', '错误类型非法'));
+    }
+    const hints = draft.hintsUsed;
+    const validHints = (typeof hints === 'number' && Number.isFinite(hints) && hints >= 0)
+      || (Array.isArray(hints) && hints.every(item => typeof item === 'string'));
+    if (!validHints) result.errors.push(error('invalidEvidenceRecord', path + '.hintsUsed', '提示次数必须是数字或字符串数组'));
+    if (typeof draft.independent !== 'boolean') {
+      result.errors.push(error('invalidEvidenceRecord', path + '.independent', 'independent 必须是布尔值'));
+    }
+    if (!Number.isInteger(draft.attemptCount) || draft.attemptCount < 1) {
+      result.errors.push(error('invalidEvidenceRecord', path + '.attemptCount', 'attemptCount 必须是正整数'));
+    }
+    if (!EVIDENCE_SOURCES.has(draft.source)) {
+      result.errors.push(error('invalidEvidenceRecord', path + '.source', '证据来源非法'));
+    }
+    if (!EVIDENCE_VERIFIED_BY.has(draft.verifiedBy)) {
+      result.errors.push(error('invalidEvidenceRecord', path + '.verifiedBy', '判分来源非法'));
+    }
+    if (typeof draft.voided !== 'boolean') {
+      result.errors.push(error('invalidEvidenceRecord', path + '.voided', 'voided 必须是布尔值'));
+    }
+    if (typeof draft.createdAt !== 'string' || !draft.createdAt.trim()) {
+      result.errors.push(error('invalidEvidenceRecord', path + '.createdAt', '证据缺少创建时间'));
+    }
+    for (const field of ['questionId', 'sessionId', 'turnId']) {
+      if (draft[field] !== undefined && typeof draft[field] !== 'string') {
+        result.errors.push(error('invalidEvidenceRecord', path + '.' + field, field + ' 必须是字符串'));
+      }
+    }
+    for (const field of ['confidence', 'responseTimeMs']) {
+      if (draft[field] !== undefined && draft[field] !== null && !Number.isFinite(draft[field])) {
+        result.errors.push(error('invalidEvidenceRecord', path + '.' + field, field + ' 必须是有限数字或 null'));
+      }
+    }
+    if (draft.modelAssessment !== undefined && draft.modelAssessment !== null && !isPlainObject(draft.modelAssessment)) {
+      result.errors.push(error('invalidEvidenceRecord', path + '.modelAssessment', '模型评价必须是对象或 null'));
+    }
+  }
+
+  function validateEvidenceStore(value, path, result) {
+    if (!isPlainObject(value)) {
+      result.errors.push(error('invalidEvidenceStore', path, '学习证据必须是 JSON 对象'));
+      return;
+    }
+    if (value.version !== 1) {
+      result.errors.push(error('invalidEvidenceVersion', path + '.version', '学习证据只支持 version 1'));
+    }
+    if (!Array.isArray(value.items)) {
+      result.errors.push(error('invalidEvidenceItems', path + '.items', '学习证据 items 必须是数组'));
+      return;
+    }
+    if (value.items.length > EVIDENCE_LIMIT) {
+      result.errors.push(error('sizeLimit', path + '.items', '学习证据超过 ' + EVIDENCE_LIMIT + ' 条'));
+    }
+    value.items.forEach((item, index) => {
+      const itemPath = path + '.items[' + index + ']';
+      if (!isPlainObject(item)) {
+        result.errors.push(error('invalidEvidenceRecord', itemPath, '证据记录必须是对象'));
+        return;
+      }
+      if (typeof item.courseId !== 'string' || !item.courseId.trim()) {
+        result.errors.push(error('invalidEvidenceRecord', itemPath + '.courseId', '证据记录缺少 courseId'));
+      }
+      if (typeof item.nodeId !== 'string' || !item.nodeId.trim()) {
+        result.errors.push(error('invalidEvidenceRecord', itemPath + '.nodeId', '证据记录缺少 nodeId'));
+      }
+      if (typeof item.answer !== 'string' || item.answer.length > 500) {
+        result.errors.push(error('invalidEvidenceRecord', itemPath + '.answer', '作答必须是 500 字以内的字符串'));
+      }
+      if (!Object.prototype.hasOwnProperty.call(item, 'question')) {
+        result.errors.push(error('invalidEvidenceRecord', itemPath + '.question', '证据记录缺少 question'));
+      } else if (item.question !== null) {
+        validateQuestionShape(item.question, itemPath + '.question', result);
+      }
+      validateEvidenceShape(item.evidence, itemPath + '.evidence', result);
+      if (isPlainObject(item.evidence) && item.evidence.knowledgeNodeId !== item.nodeId) {
+        result.errors.push(error('invalidEvidenceRecord', itemPath, '证据节点与记录节点不一致'));
+      }
+    });
+  }
+
   function validateValueShape(key, value, path, result) {
     if ((key === 'gx.msgs' || key.startsWith('gx.msgs.') || key === 'gx.chat'
       || key.startsWith('gx.chat.log.') || key === 'gx.cards') &&
@@ -197,6 +330,9 @@
           }
         });
       }
+    }
+    if (key === 'gxv2.evidence' && value !== null) {
+      validateEvidenceStore(value, path, result);
     }
   }
 

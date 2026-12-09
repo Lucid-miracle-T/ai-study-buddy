@@ -42,6 +42,26 @@ function fixtureData() {
         version: 1, id: 'lp-test', stage: 'university', grade: 'university_1',
         subject: 'math', course: 'calculus_integral', goal: 'sync', curriculum: 'university_math',
         createdAt: '2026-12-09T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z'
+      } },
+      { key: 'gxv2.evidence', value: {
+        version: 1,
+        items: [{
+          courseId: 'calculus_integral',
+          nodeId: 'CAL-INT-01',
+          answer: '甲',
+          question: {
+            questionId: 'Q-CAL-01', knowledgeNodeId: 'CAL-INT-01', type: 'mcq',
+            prompt: '题干', options: ['甲', '乙'], expectedAnswer: '甲', rubric: '',
+            difficulty: 1, sourceRefs: ['self-authored'], verification: 'deterministic'
+          },
+          evidence: {
+            evidenceId: 'ev-1', knowledgeNodeId: 'CAL-INT-01', questionId: 'Q-CAL-01',
+            result: 'correct', errorType: 'none', hintsUsed: 0, independent: true,
+            attemptCount: 1, confidence: null, responseTimeMs: null, source: 'practice',
+            sessionId: 's1', turnId: 'turn-1', verifiedBy: 'deterministic',
+            modelAssessment: null, voided: false, createdAt: '2026-12-09T00:00:00.000Z'
+          }
+        }]
       } }
     ],
     bookChapters: [
@@ -90,6 +110,17 @@ async function expectError(doc, code) {
   assert.equal(result.ok, false);
   assert.ok(result.errors.some(item => item.code === code), code + ' 未出现');
   return result;
+}
+
+async function rehash(doc) {
+  doc.integrity.dataHash = await validator.hashCanonical(doc.data);
+  doc.integrity.manifestHash = await validator.hashCanonical({
+    app: doc.app, formatVersion: doc.formatVersion, dataSchemaVersion: doc.dataSchemaVersion,
+    backupId: doc.backupId, createdAt: doc.createdAt, coverage: doc.coverage,
+    counts: doc.integrity.counts, dataHash: doc.integrity.dataHash,
+    canonicalization: doc.integrity.canonicalization
+  });
+  return doc;
 }
 
 (async () => {
@@ -195,6 +226,34 @@ async function expectError(doc, code) {
   const missingProfileResult = await validator.validateBackup(missingProfileField);
   assert.equal(missingProfileResult.ok, false);
   assert.ok(missingProfileResult.errors.some(item => item.code === 'invalidProfileField'));
+
+  const badEvidenceVersion = await makeV2(fixtureData());
+  badEvidenceVersion.data.localStorage.find(row => row.key === 'gxv2.evidence').value.version = 2;
+  await rehash(badEvidenceVersion);
+  await expectError(badEvidenceVersion, 'invalidEvidenceVersion');
+
+  const badEvidenceField = await makeV2(fixtureData());
+  delete badEvidenceField.data.localStorage.find(row => row.key === 'gxv2.evidence').value.items[0].evidence.result;
+  await rehash(badEvidenceField);
+  await expectError(badEvidenceField, 'invalidEvidenceRecord');
+
+  const mismatchedEvidence = await makeV2(fixtureData());
+  mismatchedEvidence.data.localStorage.find(row => row.key === 'gxv2.evidence').value.items[0].nodeId = 'CAL-INT-02';
+  await rehash(mismatchedEvidence);
+  await expectError(mismatchedEvidence, 'invalidEvidenceRecord');
+
+  const missingQuestion = await makeV2(fixtureData());
+  delete missingQuestion.data.localStorage.find(row => row.key === 'gxv2.evidence').value.items[0].question;
+  await rehash(missingQuestion);
+  await expectError(missingQuestion, 'invalidEvidenceRecord');
+
+  const tooMuchEvidence = await makeV2(fixtureData());
+  const evidenceRow = tooMuchEvidence.data.localStorage.find(row => row.key === 'gxv2.evidence');
+  const sampleEvidence = evidenceRow.value.items[0];
+  evidenceRow.value.items = Array.from({ length: 501 },
+    () => JSON.parse(JSON.stringify(sampleEvidence)));
+  await rehash(tooMuchEvidence);
+  await expectError(tooMuchEvidence, 'sizeLimit');
 
   const unknownV2 = await makeV2(fixtureData());
   unknownV2.data.localStorage.push({ key: 'gxv2.future', value: { x: 1 } });

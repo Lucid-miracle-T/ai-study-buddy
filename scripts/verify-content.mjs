@@ -10,7 +10,8 @@
  *   3. 每个 Course 10–12 个节点，总计 20–30 个
  *   4. 每个节点有可验证目标、来源、教材映射
  *   5. 题目引用的节点存在，确定性判分题有答案
- *   6. 未支持主题显式列出
+ *   6. 每个外部前置都有确定性判分的诊断题
+ *   7. 未支持主题显式列出
  *
  * 退出码：0 全绿；1 有失败项。
  */
@@ -44,7 +45,7 @@ try {
     const file = readJson(course.node_file);
     nodesByCourse[course.id] = file.nodes;
   }
-  model = KM.createModel(subject, nodesByCourse, readJson('items.json'));
+  model = KM.createModel(subject, nodesByCourse, readJson('items.json'), readJson('diagnostics.json'));
 } catch (error) {
   console.error('内容结构校验失败：' + error.message);
   process.exit(1);
@@ -55,6 +56,7 @@ log(`  Subject：${model.subject.name}（${model.subject.id}）`);
 log(`  Courses：${model.subject.courses.length}`);
 log(`  Nodes：${model.nodes.length}`);
 log(`  Items：${model.items.length}`);
+log(`  Diagnostics：${model.diagnostics.length}`);
 log('');
 
 log('【1】课程与节点数量');
@@ -91,6 +93,25 @@ for (const item of model.items) {
   if (item.verification === 'deterministic' && !item.expected_answer) {
     ok(false, `确定性判分题缺答案：${item.id}`);
   }
+}
+
+log('');
+log('【4】外部前置诊断');
+const prerequisiteKeys = new Set();
+model.nodes.forEach(node => node.external_prerequisites.forEach(p => prerequisiteKeys.add(node.course_id + '/' + p)));
+ok(model.diagnostics.length === prerequisiteKeys.size,
+  `诊断题 ${model.diagnostics.length} 道，覆盖 ${prerequisiteKeys.size} 个外部前置`);
+for (const course of model.subject.courses) {
+  const prerequisites = new Set();
+  model.courses[course.id].nodes.forEach(node => node.external_prerequisites.forEach(p => prerequisites.add(p)));
+  prerequisites.forEach(prerequisite => {
+    const list = model.diagnosticsByPrereq[course.id] && model.diagnosticsByPrereq[course.id][prerequisite];
+    ok(!!list && list.length > 0, `${course.name}：前置「${prerequisite}」有诊断题`);
+    if (list && list.length) {
+      ok(list.every(item => item.verification === 'deterministic' && item.expected_answer
+        && item.course_id === course.id), `「${prerequisite}」诊断题可确定性判分`);
+    }
+  });
 }
 
 log('');

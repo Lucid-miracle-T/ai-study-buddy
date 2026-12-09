@@ -16,7 +16,8 @@ subject.courses.forEach(course => {
   nodesByCourse[course.id] = read(course.node_file).nodes;
 });
 const items = read('items.json');
-const model = KM.createModel(subject, nodesByCourse, items);
+const diagnostics = read('diagnostics.json');
+const model = KM.createModel(subject, nodesByCourse, items, diagnostics);
 
 function miniSubject() {
   return {
@@ -35,6 +36,20 @@ function node(id, prerequisites) {
     source_refs: ['self'], textbook_mapping: { chapter: 'c', section: 's' },
     difficulty: 1, tags: []
   };
+}
+
+function diagnostic(id, prerequisite, overrides) {
+  return Object.assign({
+    id: id, course_id: 'c', prerequisite: prerequisite, type: 'mcq',
+    prompt: '前置诊断', options: ['A', 'B'], expected_answer: 'A', rubric: '',
+    difficulty: 1, source: 'self', license: 'MIT', verification: 'deterministic'
+  }, overrides || {});
+}
+
+function nodeWithExternal(id, prerequisite) {
+  const n = node(id);
+  n.external_prerequisites = [prerequisite];
+  return n;
 }
 
 function test(name, fn) {
@@ -78,6 +93,41 @@ function test(name, fn) {
     assert.ok(model.itemsByNode['CAL-INT-01'].length === 1);
     assert.ok(model.itemsByNode['LIN-SYS-01'].length === 1);
     assert.ok(model.unsupportedTopics.length >= 2);
+  });
+
+  await test('真实内容：11 道诊断题覆盖全部外部前置', () => {
+    assert.equal(model.diagnostics.length, 11);
+    assert.equal(model.diagnosticsByPrereq.calculus_integral['极限'].length, 1);
+    assert.equal(model.diagnosticsByPrereq.calculus_integral['原函数'].length, 1);
+    assert.equal(model.diagnosticsByPrereq.linear_systems['矩阵的秩'].length, 1);
+  });
+
+  await test('诊断题：重复 ID、未知前置、缺覆盖被拒绝', () => {
+    const nodes = [nodeWithExternal('AA-BB-01', '极限')];
+    assert.throws(() => KM.createModel(miniSubject(), { c: nodes }, [], [
+      diagnostic('D-1', '极限'), diagnostic('D-1', '极限')
+    ]), /重复/);
+    assert.throws(() => KM.createModel(miniSubject(), { c: nodes }, [], [
+      diagnostic('D-1', '不存在')
+    ]), /前置/);
+    assert.throws(() => KM.createModel(miniSubject(), { c: nodes }, [], []), /没有诊断题/);
+    assert.doesNotThrow(() => KM.createModel(miniSubject(), { c: nodes }, [], [
+      diagnostic('D-1', '极限')
+    ]));
+    assert.doesNotThrow(() => KM.createModel(miniSubject(), { c: nodes }, []));
+  });
+
+  await test('诊断题：必须确定性判分且答案在选项内', () => {
+    const nodes = [nodeWithExternal('AA-BB-01', '极限')];
+    assert.throws(() => KM.createModel(miniSubject(), { c: nodes }, [], [
+      diagnostic('D-1', '极限', { verification: 'model' })
+    ]), /确定性/);
+    assert.throws(() => KM.createModel(miniSubject(), { c: nodes }, [], [
+      diagnostic('D-1', '极限', { expected_answer: 'C' })
+    ]), /选项/);
+    assert.throws(() => KM.createModel(miniSubject(), { c: nodes }, [], [
+      diagnostic('D-1', '极限', { course_id: 'other' })
+    ]), /课程/);
   });
 
   await test('重复节点 ID 被拒绝', () => {

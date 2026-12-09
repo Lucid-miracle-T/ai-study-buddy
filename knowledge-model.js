@@ -140,6 +140,37 @@
     });
   }
 
+  function validateDiagnostic(input) {
+    const o = obj(input, 'diagnostic');
+    const type = oneOf(o.type, ITEM_TYPES, 'diagnostic_type');
+    const options = arrStr(o.options, 'options');
+    if (type === 'mcq' && options.length < 2) throw fail('invalid_options', '诊断选择题至少两个选项');
+    if (o.verification !== 'deterministic') {
+      throw fail('invalid_verification', '诊断题必须能确定性判分：' + o.id);
+    }
+    const expected = str(o.expected_answer, 'expected_answer');
+    if (type === 'mcq' && options.indexOf(expected) < 0) {
+      throw fail('invalid_answer', '诊断选择题答案必须是选项之一：' + o.id);
+    }
+    if (type === 'numeric' && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:\s*\/\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+))?$/.test(expected.trim())) {
+      throw fail('invalid_answer', '诊断数值题答案无法解析：' + o.id);
+    }
+    return Object.freeze({
+      id: str(o.id, 'diagnostic_id'),
+      course_id: str(o.course_id, 'course_id'),
+      prerequisite: str(o.prerequisite, 'prerequisite'),
+      type: type,
+      prompt: str(o.prompt, 'prompt'),
+      options: Object.freeze(options),
+      expected_answer: expected,
+      rubric: optStr(o.rubric, 'rubric'),
+      difficulty: num(o.difficulty, 'difficulty', 1, 3),
+      source: str(o.source, 'source'),
+      license: str(o.license, 'license'),
+      verification: 'deterministic'
+    });
+  }
+
   function topoSort(nodes) {
     const byId = {};
     const indegree = {};
@@ -173,7 +204,7 @@
     return order;
   }
 
-  function createModel(subjectInput, nodesByCourse, itemsInput) {
+  function createModel(subjectInput, nodesByCourse, itemsInput, diagnosticsInput) {
     const subject = validateSubject(subjectInput);
     const courses = {};
     const allNodes = [];
@@ -220,12 +251,51 @@
       itemsByNode[node.id].push(item);
     });
 
+    const hasDiagnostics = diagnosticsInput !== undefined && diagnosticsInput !== null;
+    const rawDiagnostics = Array.isArray(diagnosticsInput)
+      ? diagnosticsInput
+      : (diagnosticsInput && diagnosticsInput.items) || [];
+    const diagnostics = rawDiagnostics.map(validateDiagnostic);
+    const diagnosticIds = new Set();
+    const diagnosticsByPrereq = {};
+    diagnostics.forEach(diagnostic => {
+      if (diagnosticIds.has(diagnostic.id)) {
+        throw fail('duplicate_diagnostic', '诊断题 ID 重复：' + diagnostic.id);
+      }
+      diagnosticIds.add(diagnostic.id);
+      const course = courses[diagnostic.course_id];
+      if (!course) throw fail('missing_course', '诊断题引用了不存在的课程：' + diagnostic.course_id);
+      const prerequisites = new Set();
+      course.nodes.forEach(node => node.external_prerequisites.forEach(p => prerequisites.add(p)));
+      if (!prerequisites.has(diagnostic.prerequisite)) {
+        throw fail('unknown_prerequisite', diagnostic.id + ' 的前置不在节点中：' + diagnostic.prerequisite);
+      }
+      if (!diagnosticsByPrereq[diagnostic.course_id]) diagnosticsByPrereq[diagnostic.course_id] = {};
+      if (!diagnosticsByPrereq[diagnostic.course_id][diagnostic.prerequisite]) {
+        diagnosticsByPrereq[diagnostic.course_id][diagnostic.prerequisite] = [];
+      }
+      diagnosticsByPrereq[diagnostic.course_id][diagnostic.prerequisite].push(diagnostic);
+    });
+    if (hasDiagnostics) {
+      Object.keys(courses).forEach(courseId => {
+        const prerequisites = new Set();
+        courses[courseId].nodes.forEach(node => node.external_prerequisites.forEach(p => prerequisites.add(p)));
+        prerequisites.forEach(prerequisite => {
+          if (!diagnosticsByPrereq[courseId] || !diagnosticsByPrereq[courseId][prerequisite]) {
+            throw fail('missing_diagnostic', '外部前置没有诊断题：' + courseId + ' / ' + prerequisite);
+          }
+        });
+      });
+    }
+
     return Object.freeze({
       version: VERSION,
       subject: subject,
       courses: Object.freeze(courses),
       nodes: Object.freeze(allNodes),
       items: Object.freeze(items),
+      diagnostics: Object.freeze(diagnostics),
+      diagnosticsByPrereq: Object.freeze(diagnosticsByPrereq),
       byId: Object.freeze(byId),
       itemsByNode: Object.freeze(itemsByNode),
       unsupportedTopics: subject.unsupported_topics
@@ -242,6 +312,7 @@
     validateSubject: validateSubject,
     validateNode: validateNode,
     validateItem: validateItem,
+    validateDiagnostic: validateDiagnostic,
     createModel: createModel
   });
 });

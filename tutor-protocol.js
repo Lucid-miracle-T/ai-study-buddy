@@ -120,13 +120,16 @@
       hintsUsed: Array.isArray(hints) ? Object.freeze(hints.slice()) : hints,
       independent: o.independent === undefined ? true : bool(o.independent, 'independent'),
       attemptCount: o.attemptCount === undefined ? 1 : num(o.attemptCount, 'attemptCount', 1),
-      confidence: o.confidence === undefined ? null : num(o.confidence, 'confidence', 0, 100),
-      responseTimeMs: o.responseTimeMs === undefined ? null : num(o.responseTimeMs, 'responseTimeMs', 0),
+      confidence: o.confidence === undefined || o.confidence === null
+        ? null : num(o.confidence, 'confidence', 0, 100),
+      responseTimeMs: o.responseTimeMs === undefined || o.responseTimeMs === null
+        ? null : num(o.responseTimeMs, 'responseTimeMs', 0),
       source: oneOf(o.source, EVIDENCE_SOURCES, 'source'),
       sessionId: optStr(o.sessionId, 'sessionId'),
       turnId: optStr(o.turnId, 'turnId'),
       verifiedBy: oneOf(o.verifiedBy, VERIFIED_BY, 'verifiedBy'),
-      modelAssessment: o.modelAssessment === undefined ? null : Object.freeze(obj(o.modelAssessment, 'modelAssessment')),
+      modelAssessment: o.modelAssessment === undefined || o.modelAssessment === null
+        ? null : Object.freeze(obj(o.modelAssessment, 'modelAssessment')),
       voided: o.voided === undefined ? false : bool(o.voided, 'voided'),
       createdAt: str(o.createdAt, 'createdAt')
     });

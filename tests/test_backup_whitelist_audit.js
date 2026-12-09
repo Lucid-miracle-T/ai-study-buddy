@@ -28,12 +28,14 @@ const missing = [...new Set(literalKeys.filter(raw => !allowed(raw)))];
 assert.deepEqual(missing, [], '新增持久化键必须加入完整导出白名单: ' + missing.join(', '));
 
 const v2LiteralKeys = [...app.matchAll(/LS2\.(?:g|s)\(\s*['"]([^'"]+)['"]/g)].map(match => match[1]);
-const v2Exact = new Set(['gxv2.profile']);
+const v2Exact = new Set(['gxv2.profile', 'gxv2.evidence']);
 const missingV2 = [...new Set(v2LiteralKeys.filter(raw => !v2Exact.has('gxv2.' + raw)))];
 assert.deepEqual(missingV2, [], '新增 gxv2.* 持久化键必须加入完整导出白名单: ' + missingV2.join(', '));
 assert.ok(exporter.includes("'gxv2.profile'"), '完整导出白名单缺少 gxv2.profile');
+assert.ok(exporter.includes("'gxv2.evidence'"), '完整导出白名单缺少 gxv2.evidence');
 const validatorSource = fs.readFileSync(path.join(root, 'backup-validator.js'), 'utf8');
 assert.ok(validatorSource.includes("'gxv2.profile'"), '备份校验器缺少 gxv2.profile');
+assert.ok(validatorSource.includes("'gxv2.evidence'"), '备份校验器缺少 gxv2.evidence');
 
 for (const [name, prefix] of [
   ['msKey', 'msgs.'], ['prKey', 'prog.'], ['ctxKey', 'ctx.'], ['sessKey', 'sess.'],
