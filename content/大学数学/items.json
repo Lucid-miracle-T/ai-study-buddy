@@ -1,0 +1,175 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "Q-CAL-01",
+      "course_id": "calculus_integral",
+      "node_id": "CAL-INT-01",
+      "type": "mcq",
+      "prompt": "当 f(x) ≥ 0 时，定积分 ∫ₐᵇ f(x) dx 的几何意义是？",
+      "options": [
+        "曲线 y=f(x)、x 轴与 x=a、x=b 围成的面积",
+        "曲线在 a、b 两点的斜率差",
+        "f(x) 在 [a,b] 上的平均值",
+        "f(x) 的一个原函数"
+      ],
+      "expected_answer": "曲线 y=f(x)、x 轴与 x=a、x=b 围成的面积",
+      "rubric": "定积分是面积的代数和；f(x) ≥ 0 时就是面积。",
+      "difficulty": 1,
+      "source": "self-authored",
+      "license": "MIT",
+      "verification": "deterministic"
+    },
+    {
+      "id": "Q-CAL-02",
+      "course_id": "calculus_integral",
+      "node_id": "CAL-INT-02",
+      "type": "mcq",
+      "prompt": "若在 [a,b] 上 f(x) ≤ g(x)，则下列一定成立的是？",
+      "options": [
+        "∫ₐᵇ f(x) dx ≤ ∫ₐᵇ g(x) dx",
+        "∫ₐᵇ f(x) dx ≥ ∫ₐᵇ g(x) dx",
+        "f'(x) ≤ g'(x)",
+        "∫ₐᵇ f(x) dx = ∫ₐᵇ g(x) dx"
+      ],
+      "expected_answer": "∫ₐᵇ f(x) dx ≤ ∫ₐᵇ g(x) dx",
+      "rubric": "定积分具有保号性；差函数非负，积分非负。",
+      "difficulty": 1,
+      "source": "self-authored",
+      "license": "MIT",
+      "verification": "deterministic"
+    },
+    {
+      "id": "Q-CAL-03",
+      "course_id": "calculus_integral",
+      "node_id": "CAL-INT-04",
+      "type": "mcq",
+      "prompt": "设 F(x)=∫₀ˣ t² dt，则 F'(x) 等于？",
+      "options": ["x²", "2x", "x³/3", "0"],
+      "expected_answer": "x²",
+      "rubric": "变上限积分求导，直接代入上限：F'(x)=x²。",
+      "difficulty": 2,
+      "source": "self-authored",
+      "license": "MIT",
+      "verification": "deterministic"
+    },
+    {
+      "id": "Q-CAL-04",
+      "course_id": "calculus_integral",
+      "node_id": "CAL-INT-05",
+      "type": "numeric",
+      "prompt": "计算 ∫₀¹ 2x dx。",
+      "options": [],
+      "expected_answer": "1",
+      "rubric": "原函数是 x²，代入 1 和 0 相减：1-0=1。",
+      "difficulty": 1,
+      "source": "self-authored",
+      "license": "MIT",
+      "verification": "deterministic"
+    },
+    {
+      "id": "Q-CAL-05",
+      "course_id": "calculus_integral",
+      "node_id": "CAL-INT-06",
+      "type": "numeric",
+      "prompt": "计算 ∫₀¹ 2x(x²+1)³ dx。",
+      "options": [],
+      "expected_answer": "3.75",
+      "rubric": "令 u=x²+1，则 du=2x dx；换限 1→2，∫₁² u³ du = (16-1)/4 = 15/4 = 3.75。",
+      "difficulty": 2,
+      "source": "self-authored",
+      "license": "MIT",
+      "verification": "deterministic"
+    },
+    {
+      "id": "Q-LIN-01",
+      "course_id": "linear_systems",
+      "node_id": "LIN-SYS-01",
+      "type": "mcq",
+      "prompt": "方程组 x+2y=3，2x-y=1 的增广矩阵是？",
+      "options": [
+        "[[1,2,3],[2,-1,1]]",
+        "[[1,2],[2,-1]]",
+        "[[1,3],[2,1]]",
+        "[[3,2,1],[1,-1,2]]"
+      ],
+      "expected_answer": "[[1,2,3],[2,-1,1]]",
+      "rubric": "增广矩阵的最后一列是常数项。",
+      "difficulty": 1,
+      "source": "self-authored",
+      "license": "MIT",
+      "verification": "deterministic"
+    },
+    {
+      "id": "Q-LIN-02",
+      "course_id": "linear_systems",
+      "node_id": "LIN-SYS-03",
+      "type": "mcq",
+      "prompt": "高斯消元的主要目标是？",
+      "options": [
+        "把增广矩阵化为行阶梯形",
+        "把系数矩阵化为单位矩阵",
+        "求系数矩阵的行列式",
+        "把方程两边同时平方"
+      ],
+      "expected_answer": "把增广矩阵化为行阶梯形",
+      "rubric": "高斯消元通过初等行变换把增广矩阵化为行阶梯形，便于回代或继续化简。",
+      "difficulty": 1,
+      "source": "self-authored",
+      "license": "MIT",
+      "verification": "deterministic"
+    },
+    {
+      "id": "Q-LIN-03",
+      "course_id": "linear_systems",
+      "node_id": "LIN-SYS-06",
+      "type": "mcq",
+      "prompt": "齐次线性方程组 Ax=0 有非零解的充要条件是？",
+      "options": [
+        "r(A) < 未知数个数 n",
+        "r(A) = n",
+        "r(A) = 0",
+        "A 必须是方阵"
+      ],
+      "expected_answer": "r(A) < 未知数个数 n",
+      "rubric": "齐次方程组总有零解；有非零解当且仅当系数矩阵的秩小于未知数个数。",
+      "difficulty": 2,
+      "source": "self-authored",
+      "license": "MIT",
+      "verification": "deterministic"
+    },
+    {
+      "id": "Q-LIN-04",
+      "course_id": "linear_systems",
+      "node_id": "LIN-SYS-07",
+      "type": "numeric",
+      "prompt": "设齐次线性方程组有 5 个未知数，系数矩阵的秩为 3，则基础解系含几个向量？",
+      "options": [],
+      "expected_answer": "2",
+      "rubric": "基础解系含 n-r 个向量：5-3=2。",
+      "difficulty": 2,
+      "source": "self-authored",
+      "license": "MIT",
+      "verification": "deterministic"
+    },
+    {
+      "id": "Q-LIN-05",
+      "course_id": "linear_systems",
+      "node_id": "LIN-SYS-08",
+      "type": "mcq",
+      "prompt": "非齐次线性方程组 Ax=b 有解时，其通解结构是？",
+      "options": [
+        "一个特解 + 对应齐次方程组的通解",
+        "只有零解",
+        "任意两个特解之和",
+        "系数矩阵的列向量"
+      ],
+      "expected_answer": "一个特解 + 对应齐次方程组的通解",
+      "rubric": "非齐次方程组的通解 = 一个特解 + 齐次方程组的基础解系线性组合。",
+      "difficulty": 2,
+      "source": "self-authored",
+      "license": "MIT",
+      "verification": "deterministic"
+    }
+  ]
+}

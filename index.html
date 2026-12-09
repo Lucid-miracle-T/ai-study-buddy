@@ -1203,14 +1203,16 @@ body.mobile .gd-row button{margin-left:auto}
         <div id="psGrade" class="lh-opts"></div>
         <div class="lh-sec">3. 学科</div>
         <div id="psSubject" class="lh-opts"></div>
-        <div class="lh-sec">4. 学习目标</div>
+        <div class="lh-sec">4. 先学哪门</div>
+        <div id="psCourse" class="lh-opts"></div>
+        <div class="lh-sec">5. 学习目标</div>
         <div id="psGoal" class="lh-opts"></div>
         <div class="help" style="margin-top:4px">
-          当前开放：高中数学 · 高一上 · 人教 A 版必修第一册前三章。其他阶段和学科会在后续版本开放。
+          当前开放：大学数学 · 高等数学（定积分）/ 线性代数（线性方程组）。其他阶段和学科会在后续版本开放。
         </div>
       </div></div>
       <div class="lh-foot">
-        <span class="lh-note">首个试点只开放高中数学。档案只存在本机，不会上传；以后可以在「设置 → 学习档案」里修改。</span>
+        <span class="lh-note">首个试点只开放大学数学的两章。档案只存在本机，不会上传；以后可以在「设置 → 学习档案」里修改。</span>
         <span id="psStatus" class="tag"></span>
         <button class="lh-go" id="psSave" disabled>保存并开始 →</button>
       </div>
@@ -1881,11 +1883,13 @@ const LS2={g(k,d){try{const v=localStorage.getItem('gxv2.'+k);return v==null?d:J
 const PROFILE_VERSION=1;
 const PROFILE_STAGES=[
   {id:'junior',name:'初中',desc:'后续开放',enabled:false},
-  {id:'senior',name:'高中',desc:'首个试点',enabled:true},
-  {id:'university',name:'大学',desc:'后续开放',enabled:false}
+  {id:'senior',name:'高中',desc:'后续开放',enabled:false},
+  {id:'university',name:'大学',desc:'首个试点',enabled:true}
 ];
 const PROFILE_GRADES=[
-  {id:'senior_1',stage:'senior',name:'高一',desc:'人教 A 版必修第一册',enabled:true},
+  {id:'university_1',stage:'university',name:'大一',desc:'高等数学 / 线性代数',enabled:true},
+  {id:'university_2',stage:'university',name:'大二',desc:'后续开放',enabled:false},
+  {id:'senior_1',stage:'senior',name:'高一',desc:'后续开放',enabled:false},
   {id:'senior_2',stage:'senior',name:'高二',desc:'后续开放',enabled:false},
   {id:'senior_3',stage:'senior',name:'高三',desc:'后续开放',enabled:false}
 ];
@@ -1894,23 +1898,28 @@ const PROFILE_SUBJECTS=[
   {id:'physics',name:'物理',desc:'后续开放',enabled:false},
   {id:'chemistry',name:'化学',desc:'后续开放',enabled:false}
 ];
+const PROFILE_COURSES=[
+  {id:'calculus_integral',name:'高等数学 · 定积分',desc:'12 个知识点'},
+  {id:'linear_systems',name:'线性代数 · 线性方程组',desc:'10 个知识点'}
+];
 const PROFILE_GOALS=[
-  {id:'sync',name:'同步学习',desc:'跟着学校进度走'},
+  {id:'sync',name:'同步学习',desc:'跟着课程进度走'},
   {id:'foundation',name:'补基础',desc:'先把前置补上'},
   {id:'exam',name:'备考',desc:'按考试要求复习'}
 ];
-const PROFILE_CURRICULUM='pep_a_2019';
-const PROFILE_CURRICULUM_LABEL='人教 A 版（2019）';
+const PROFILE_CURRICULUM='university_math';
+const PROFILE_CURRICULUM_LABEL='大学数学（自编节点 + 自选教材）';
 let PROFILE_DRAFT=null, PROFILE_MODE='first';
 
 function profileFind(list,id){for(let i=0;i<list.length;i++){if(list[i].id===id)return list[i]}return null}
 function profileStageLabel(id){const x=profileFind(PROFILE_STAGES,id);return x?x.name:''}
 function profileGradeLabel(id){const x=profileFind(PROFILE_GRADES,id);return x?x.name:''}
 function profileSubjectLabel(id){const x=profileFind(PROFILE_SUBJECTS,id);return x?x.name:''}
+function profileCourseLabel(id){const x=profileFind(PROFILE_COURSES,id);return x?x.name:''}
 function profileGoalLabel(id){const x=profileFind(PROFILE_GOALS,id);return x?x.name:''}
 function profileLabel(p){
   if(!p)return '未设置';
-  return [profileStageLabel(p.stage),profileGradeLabel(p.grade),profileSubjectLabel(p.subject),profileGoalLabel(p.goal)]
+  return [profileStageLabel(p.stage),profileGradeLabel(p.grade),profileSubjectLabel(p.subject),profileCourseLabel(p.course),profileGoalLabel(p.goal)]
     .filter(function(x){return !!x}).join(' · ');
 }
 function profileGet(){
@@ -1919,8 +1928,10 @@ function profileGet(){
   const stage=profileFind(PROFILE_STAGES,p.stage);
   const grade=profileFind(PROFILE_GRADES,p.grade);
   const subject=profileFind(PROFILE_SUBJECTS,p.subject);
+  const course=profileFind(PROFILE_COURSES,p.course);
   if(!stage||!stage.enabled||!grade||!grade.enabled||grade.stage!==stage.id)return null;
-  if(!subject||!subject.enabled||!profileFind(PROFILE_GOALS,p.goal))return null;
+  if(!subject||!subject.enabled||!course||course.enabled===false)return null;
+  if(!profileFind(PROFILE_GOALS,p.goal))return null;
   return p;
 }
 function profileGateEnabled(){
@@ -1930,11 +1941,12 @@ function profileGateEnabled(){
 }
 function profileDefaultDraft(){
   const p=profileGet();
-  if(p)return {stage:p.stage,grade:p.grade,subject:p.subject,goal:p.goal};
+  if(p)return {stage:p.stage,grade:p.grade,subject:p.subject,course:p.course,goal:p.goal};
   const stage=(PROFILE_STAGES.filter(function(x){return x.enabled})[0]||{}).id||'';
   const grade=(PROFILE_GRADES.filter(function(x){return x.stage===stage&&x.enabled})[0]||{}).id||'';
   const subject=(PROFILE_SUBJECTS.filter(function(x){return x.enabled})[0]||{}).id||'';
-  return {stage:stage,grade:grade,subject:subject,goal:''};
+  const course=(PROFILE_COURSES.filter(function(x){return x.enabled!==false})[0]||{}).id||'';
+  return {stage:stage,grade:grade,subject:subject,course:course,goal:''};
 }
 function profileOptionHtml(item,kind,active){
   return '<button type="button" class="lh-opt'+(active?' on':'')+'" data-pkind="'+kind+'" data-pid="'+esc(item.id)+'"'
@@ -1943,14 +1955,15 @@ function profileOptionHtml(item,kind,active){
 }
 function profileRenderOptions(){
   const d=PROFILE_DRAFT;if(!d)return;
-  const stageBox=$('psStage'),gradeBox=$('psGrade'),subjectBox=$('psSubject'),goalBox=$('psGoal');
-  if(!stageBox||!gradeBox||!subjectBox||!goalBox)return;
+  const stageBox=$('psStage'),gradeBox=$('psGrade'),subjectBox=$('psSubject'),courseBox=$('psCourse'),goalBox=$('psGoal');
+  if(!stageBox||!gradeBox||!subjectBox||!courseBox||!goalBox)return;
   stageBox.innerHTML=PROFILE_STAGES.map(function(x){return profileOptionHtml(x,'stage',x.id===d.stage)}).join('');
   gradeBox.innerHTML=PROFILE_GRADES.filter(function(x){return x.stage===d.stage})
     .map(function(x){return profileOptionHtml(x,'grade',x.id===d.grade)}).join('')||'<span class="tag">这个阶段还没有开放年级</span>';
   subjectBox.innerHTML=PROFILE_SUBJECTS.map(function(x){return profileOptionHtml(x,'subject',x.id===d.subject)}).join('');
+  courseBox.innerHTML=PROFILE_COURSES.map(function(x){return profileOptionHtml(x,'course',x.id===d.course)}).join('');
   goalBox.innerHTML=PROFILE_GOALS.map(function(x){return profileOptionHtml(x,'goal',x.id===d.goal)}).join('');
-  [stageBox,gradeBox,subjectBox,goalBox].forEach(function(box){
+  [stageBox,gradeBox,subjectBox,courseBox,goalBox].forEach(function(box){
     Array.prototype.forEach.call(box.querySelectorAll('[data-pkind]'),function(btn){
       btn.onclick=function(){
         if(btn.disabled)return;
@@ -1966,7 +1979,7 @@ function profileRenderOptions(){
       };
     });
   });
-  const ready=!!(d.stage&&d.grade&&d.subject&&d.goal);
+  const ready=!!(d.stage&&d.grade&&d.subject&&d.course&&d.goal);
   const save=$('psSave');if(save)save.disabled=!ready;
   const status=$('psStatus');if(status)status.textContent=ready?('已选：'+profileLabel(d)):'还差一个学习目标';
 }
@@ -1987,7 +2000,7 @@ function openProfileSetup(mode){renderProfileSetup(mode||'first')}
 function closeProfileSetup(){const box=$('psetup');if(box)box.hidden=true}
 function saveProfile(){
   const d=PROFILE_DRAFT;
-  if(!d||!d.stage||!d.grade||!d.subject||!d.goal){toast('先把四段选完再保存');return}
+  if(!d||!d.stage||!d.grade||!d.subject||!d.course||!d.goal){toast('先把五段选完再保存');return}
   const old=profileGet();
   const now=new Date().toISOString();
   const p={
@@ -1996,6 +2009,7 @@ function saveProfile(){
     stage:d.stage,
     grade:d.grade,
     subject:d.subject,
+    course:d.course,
     goal:d.goal,
     curriculum:PROFILE_CURRICULUM,
     createdAt:old&&old.createdAt?old.createdAt:now,

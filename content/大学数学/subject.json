@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "id": "university-math",
+  "name": "大学数学",
+  "stage": "university",
+  "grade": "university_1",
+  "curriculum": "university_math",
+  "textbook": "自选教材（仓库只提供节点与自编例题）",
+  "courses": [
+    {
+      "id": "calculus_integral",
+      "name": "高等数学 · 定积分",
+      "description": "定积分的概念、性质、基本定理、换元/分部、反常积分与应用",
+      "node_file": "courses/calculus-integral/nodes.json"
+    },
+    {
+      "id": "linear_systems",
+      "name": "线性代数 · 线性方程组",
+      "description": "增广矩阵、高斯消元、解的判定、解的结构与通解",
+      "node_file": "courses/linear-systems/nodes.json"
+    }
+  ],
+  "unsupported_topics": [
+    "高中数学",
+    "高等数学其他章节（函数与极限、导数与微分、级数）",
+    "线性代数其他章节（行列式、矩阵、向量组、特征值与特征向量）"
+  ],
+  "license": "MIT（节点结构/自编例题）；引用内容保留各自许可证",
+  "created_at": "2026-12-09"
+}

@@ -191,7 +191,7 @@
         if (value.version !== 1) {
           result.errors.push(error('invalidProfileVersion', path + '.version', '学习档案只支持 version 1'));
         }
-        ['id', 'stage', 'grade', 'subject', 'goal', 'createdAt', 'updatedAt'].forEach(function (field) {
+        ['id', 'stage', 'grade', 'subject', 'course', 'goal', 'createdAt', 'updatedAt'].forEach(function (field) {
           if (typeof value[field] !== 'string' || !value[field].trim()) {
             result.errors.push(error('invalidProfileField', path + '.' + field, '学习档案缺少 ' + field));
           }

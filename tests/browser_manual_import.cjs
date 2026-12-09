@@ -29,8 +29,8 @@ async function setup(context, base) {
   });
   await page.addInitScript(() => {
     localStorage.setItem('gxv2.profile', JSON.stringify({
-      version: 1, id: 'lp-fixture', stage: 'senior', grade: 'senior_1',
-      subject: 'math', goal: 'sync', curriculum: 'pep_a_2019',
+      version: 1, id: 'lp-fixture', stage: 'university', grade: 'university_1',
+      subject: 'math', course: 'calculus_integral', goal: 'sync', curriculum: 'university_math',
       createdAt: '2026-12-09T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z'
     }));
     document.addEventListener('DOMContentLoaded', () => {

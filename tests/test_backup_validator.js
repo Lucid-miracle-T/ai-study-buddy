@@ -39,8 +39,8 @@ function fixtureData() {
       { key: 'gx.avatars', value: { cauchy: image } },
       { key: 'gx.cfg', value: { prov: 'custom', model: 'fixture-model' } },
       { key: 'gxv2.profile', value: {
-        version: 1, id: 'lp-test', stage: 'senior', grade: 'senior_1',
-        subject: 'math', goal: 'sync', curriculum: 'pep_a_2019',
+        version: 1, id: 'lp-test', stage: 'university', grade: 'university_1',
+        subject: 'math', course: 'calculus_integral', goal: 'sync', curriculum: 'university_math',
         createdAt: '2026-12-09T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z'
       } }
     ],
