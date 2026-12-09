@@ -37,7 +37,12 @@ function fixtureData() {
       { key: 'gx.vpos.ctx', value: 'v1#0' },
       { key: 'gx.me', value: { name: '学习者', av: avatar } },
       { key: 'gx.avatars', value: { cauchy: image } },
-      { key: 'gx.cfg', value: { prov: 'custom', model: 'fixture-model' } }
+      { key: 'gx.cfg', value: { prov: 'custom', model: 'fixture-model' } },
+      { key: 'gxv2.profile', value: {
+        version: 1, id: 'lp-test', stage: 'senior', grade: 'senior_1',
+        subject: 'math', goal: 'sync', curriculum: 'pep_a_2019',
+        createdAt: '2026-12-09T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z'
+      } }
     ],
     bookChapters: [
       { id: 'math.md#0', file: 'math.md', title: '第一节', level: 1, txt: '教材正文' }
@@ -163,6 +168,51 @@ async function expectError(doc, code) {
   assert.equal(unknownResult.ok, true);
   assert.equal(unknownResult.fullReplacementEligible, false);
   assert.ok(unknownResult.internal.warnings.some(item => item.code === 'unknownKey'));
+
+  const badProfile = await makeV2(fixtureData());
+  badProfile.data.localStorage.find(row => row.key === 'gxv2.profile').value.version = 2;
+  badProfile.integrity.dataHash = await validator.hashCanonical(badProfile.data);
+  badProfile.integrity.manifestHash = await validator.hashCanonical({
+    app: badProfile.app, formatVersion: badProfile.formatVersion, dataSchemaVersion: badProfile.dataSchemaVersion,
+    backupId: badProfile.backupId, createdAt: badProfile.createdAt, coverage: badProfile.coverage,
+    counts: badProfile.integrity.counts, dataHash: badProfile.integrity.dataHash,
+    canonicalization: badProfile.integrity.canonicalization
+  });
+  const badProfileResult = await validator.validateBackup(badProfile);
+  assert.equal(badProfileResult.ok, false);
+  assert.ok(badProfileResult.errors.some(item => item.code === 'invalidProfileVersion'));
+
+  const missingProfileField = await makeV2(fixtureData());
+  delete missingProfileField.data.localStorage.find(row => row.key === 'gxv2.profile').value.createdAt;
+  missingProfileField.integrity.dataHash = await validator.hashCanonical(missingProfileField.data);
+  missingProfileField.integrity.manifestHash = await validator.hashCanonical({
+    app: missingProfileField.app, formatVersion: missingProfileField.formatVersion,
+    dataSchemaVersion: missingProfileField.dataSchemaVersion, backupId: missingProfileField.backupId,
+    createdAt: missingProfileField.createdAt, coverage: missingProfileField.coverage,
+    counts: missingProfileField.integrity.counts, dataHash: missingProfileField.integrity.dataHash,
+    canonicalization: missingProfileField.integrity.canonicalization
+  });
+  const missingProfileResult = await validator.validateBackup(missingProfileField);
+  assert.equal(missingProfileResult.ok, false);
+  assert.ok(missingProfileResult.errors.some(item => item.code === 'invalidProfileField'));
+
+  const unknownV2 = await makeV2(fixtureData());
+  unknownV2.data.localStorage.push({ key: 'gxv2.future', value: { x: 1 } });
+  unknownV2.coverage.localStorage.unknownKeys = ['gxv2.…'];
+  unknownV2.coverage.localStorage.skippedKeys = 1;
+  const unknownV2HashData = JSON.parse(JSON.stringify(unknownV2.data));
+  unknownV2HashData.localStorage = unknownV2HashData.localStorage.filter(row => row.key !== 'gxv2.future');
+  unknownV2.integrity.counts = validator.recomputeCounts(unknownV2HashData);
+  unknownV2.integrity.dataHash = await validator.hashCanonical(unknownV2HashData);
+  unknownV2.integrity.manifestHash = await validator.hashCanonical({
+    app: unknownV2.app, formatVersion: unknownV2.formatVersion, dataSchemaVersion: unknownV2.dataSchemaVersion,
+    backupId: unknownV2.backupId, createdAt: unknownV2.createdAt, coverage: unknownV2.coverage,
+    counts: unknownV2.integrity.counts, dataHash: unknownV2.integrity.dataHash,
+    canonicalization: unknownV2.integrity.canonicalization
+  });
+  const unknownV2Result = await validator.validateBackup(unknownV2);
+  assert.equal(unknownV2Result.ok, true);
+  assert.ok(unknownV2Result.internal.warnings.some(item => item.code === 'unknownKey'));
 
   const duplicateChapter = await makeV2(fixtureData());
   duplicateChapter.data.bookChapters.push({ ...duplicateChapter.data.bookChapters[0] });

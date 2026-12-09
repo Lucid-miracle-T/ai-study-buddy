@@ -43,7 +43,10 @@ const allowed = {
   'gx.view': 'lesson', 'gx.guide.seen': 1, 'gx.hasbook': 1, 'gx.wfilter': 'all',
   ['gx.csel.' + course]: 's01', ['gx.sess.' + course]: [{ id: 's01', t: 123, ch: chapter, title: '导数' }],
   ['gx.cur.' + course]: 's01', 'gx.cfg': { prov: 'custom', model: 'fixture-model', key: salt,
-    base: 'https://localhost/secret', extra: { connectionKey: 'nested-secret-marker' } }
+    base: 'https://localhost/secret', extra: { connectionKey: 'nested-secret-marker' } },
+  'gxv2.profile': { version: 1, id: 'lp-export', stage: 'senior', grade: 'senior_1',
+    subject: 'math', goal: 'sync', curriculum: 'pep_a_2019',
+    createdAt: '2026-12-09T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z' }
 };
 const books = [
   { id: chapter, file: course, title: '一', txt: '第一节\n\n教材正文 🌱', level: 1 },
@@ -117,6 +120,15 @@ async function setup(browser, base, withApp = true, initScript, autoDismissDialo
     return route.abort();
   });
   if (initScript) await page.addInitScript(initScript);
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('gxv2.profile')) {
+      localStorage.setItem('gxv2.profile', JSON.stringify({
+        version: 1, id: 'lp-fixture', stage: 'senior', grade: 'senior_1',
+        subject: 'math', goal: 'sync', curriculum: 'pep_a_2019',
+        createdAt: '2026-12-09T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z'
+      }));
+    }
+  });
   await page.goto(base);
   if (withApp) {
     await page.evaluate('siteReady');

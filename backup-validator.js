@@ -12,7 +12,8 @@
     'gx.avatars', 'gx.pref', 'gx.meth.v2', 'gx.meth', 'gx.meth.archive', 'gx.mode',
     'gx.pace', 'gx.qden', 'gx.act', 'gx.sendkey', 'gx.fsz', 'gx.syma', 'gx.symt',
     'gx.tts', 'gx.ttsrate', 'gx.theme', 'gx.stats', 'gx.view', 'gx.guide.seen',
-    'gx.hasbook', 'gx.wfilter', 'gx.cfg'
+    'gx.hasbook', 'gx.wfilter', 'gx.cfg',
+    'gxv2.profile'
   ]);
   const PREFIXES = [
     'gx.bkn.', 'gx.msgs.', 'gx.prog.', 'gx.ctx.', 'gx.csel.',
@@ -119,7 +120,10 @@
   }
 
   function keyAllowed(key) {
-    if (typeof key !== 'string' || key.indexOf('gx.') !== 0) return false;
+    if (typeof key !== 'string') return false;
+    const isV1 = key.indexOf('gx.') === 0;
+    const isV2 = key.indexOf('gxv2.') === 0;
+    if (!isV1 && !isV2) return false;
     if (key === 'gx.key' || key === 'gx.proxy' || key.indexOf('gx.sync.') === 0) return false;
     return EXACT_KEYS.has(key) || PREFIXES.some(prefix => key.startsWith(prefix) && key.length > prefix.length);
   }
@@ -180,6 +184,20 @@
       value !== null && !jsonObject(value)) {
       result.errors.push(error('invalidValueType', path, '进度、偏好和配置必须是 JSON 对象'));
     }
+    if (key === 'gxv2.profile' && value !== null) {
+      if (!jsonObject(value)) {
+        result.errors.push(error('invalidValueType', path, '学习档案必须是 JSON 对象'));
+      } else {
+        if (value.version !== 1) {
+          result.errors.push(error('invalidProfileVersion', path + '.version', '学习档案只支持 version 1'));
+        }
+        ['id', 'stage', 'grade', 'subject', 'goal', 'createdAt', 'updatedAt'].forEach(function (field) {
+          if (typeof value[field] !== 'string' || !value[field].trim()) {
+            result.errors.push(error('invalidProfileField', path + '.' + field, '学习档案缺少 ' + field));
+          }
+        });
+      }
+    }
   }
 
   function normalizeRows(rows, source, result, stripCredentials) {
@@ -203,11 +221,11 @@
       }
       seen.add(row.key);
       if (!keyAllowed(row.key)) {
-        if (row.key.indexOf('gx.') === 0) {
+        if (row.key.indexOf('gx.') === 0 || row.key.indexOf('gxv2.') === 0) {
           result.unresolved.push('未知或内部键 ' + redactKey(row.key));
           result.warnings.push(warning('unknownKey', path + '.key', '键未进入恢复白名单'));
         } else {
-          result.errors.push(error('invalidKey', path + '.key', '只允许 gx.* 键'));
+          result.errors.push(error('invalidKey', path + '.key', '只允许 gx.* 或 gxv2.* 键'));
         }
         continue;
       }

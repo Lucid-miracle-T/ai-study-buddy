@@ -28,6 +28,11 @@ async function setup(context, base) {
     return route.abort();
   });
   await page.addInitScript(() => {
+    localStorage.setItem('gxv2.profile', JSON.stringify({
+      version: 1, id: 'lp-fixture', stage: 'senior', grade: 'senior_1',
+      subject: 'math', goal: 'sync', curriculum: 'pep_a_2019',
+      createdAt: '2026-12-09T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z'
+    }));
     document.addEventListener('DOMContentLoaded', () => {
       const input = document.getElementById('file');
       const change = input.onchange;

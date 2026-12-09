@@ -61,6 +61,11 @@ async function main() {
   });
   await page.addInitScript(() => {
     localStorage.setItem('gx.cfg', JSON.stringify({ prov: 'custom', base: 'https://api.test/v1', model: 'fixture', key: 'fixture-key' }));
+    localStorage.setItem('gxv2.profile', JSON.stringify({
+      version: 1, id: 'lp-fixture', stage: 'senior', grade: 'senior_1',
+      subject: 'math', goal: 'sync', curriculum: 'pep_a_2019',
+      createdAt: '2026-12-09T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z'
+    }));
   });
   await page.goto(base);
   await page.waitForTimeout(700);

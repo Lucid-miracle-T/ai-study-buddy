@@ -465,6 +465,11 @@ body[data-navgrp="eco"]   .nv button[data-g="life"]{display:none}
 #launch{position:absolute;inset:0;z-index:45;background:var(--panel);
   display:flex;flex-direction:column;overflow:auto}
 #launch[hidden]{display:none}
+/* ---- 学习档案：首次使用四段向导 ---- */
+#psetup{position:absolute;inset:0;z-index:47;background:var(--panel);
+  display:flex;flex-direction:column;overflow:auto}
+#psetup[hidden]{display:none}
+.lh-opt[disabled]{opacity:.42;cursor:not-allowed}
 .lh-top{display:flex;align-items:center;gap:8px;padding:12px 30px;
   border-bottom:1px solid var(--line);flex-shrink:0}
 .lh-top .sp{flex:1}
@@ -1180,6 +1185,36 @@ body.mobile .gd-row button{margin-left:auto}
         <button class="lh-go" id="lhStart">开始上课 →</button>
       </div>
     </div>
+    <!-- 学习档案：首次使用先选教育阶段 / 年级 / 学科 / 学习目标。
+         首个试点只开放高中 / 高一 / 数学；其他选项可见但置灰。 -->
+    <div id="psetup" hidden>
+      <div class="lh-top">
+        <span class="lh-crumb">无穷之境　›　<b>学习档案</b>　›　首次设置</span>
+        <span class="sp"></span>
+        <button class="sm" id="psTheme" title="切换深色 / 浅色">☀ 浅色</button>
+        <button class="sm" id="psClose" title="关闭" hidden>✕</button>
+      </div>
+      <div class="lh-scroll"><div class="lh-inner">
+        <div class="lh-title"><h1 id="psTitle">先认识一下你</h1></div>
+        <p class="cs-lead" id="psLead">这些信息决定教学起点、难度和知识点范围。只存在这台设备上，随时可以在设置里修改。</p>
+        <div class="lh-sec">1. 教育阶段</div>
+        <div id="psStage" class="lh-opts"></div>
+        <div class="lh-sec">2. 年级</div>
+        <div id="psGrade" class="lh-opts"></div>
+        <div class="lh-sec">3. 学科</div>
+        <div id="psSubject" class="lh-opts"></div>
+        <div class="lh-sec">4. 学习目标</div>
+        <div id="psGoal" class="lh-opts"></div>
+        <div class="help" style="margin-top:4px">
+          当前开放：高中数学 · 高一上 · 人教 A 版必修第一册前三章。其他阶段和学科会在后续版本开放。
+        </div>
+      </div></div>
+      <div class="lh-foot">
+        <span class="lh-note">首个试点只开放高中数学。档案只存在本机，不会上传；以后可以在「设置 → 学习档案」里修改。</span>
+        <span id="psStatus" class="tag"></span>
+        <button class="lh-go" id="psSave" disabled>保存并开始 →</button>
+      </div>
+    </div>
     <!-- 群聊开场向导：点「群聊」或「＋ 新会话」时出现。
          选成员 + 起名 + 一个主按钮；开场之后这份选择锁死，不再有入口能改。 -->
     <div id="csetup" hidden>
@@ -1442,6 +1477,14 @@ body.mobile .gd-row button{margin-left:auto}
     <!-- 设置 -->
     <section class="view" id="v-set">
       <div id="set"><div class="wrap">
+        <div class="card2">
+          <h2>学习档案</h2>
+          <div class="hint">决定教学起点、难度和知识点范围；只存在本机，随时可改。</div>
+          <div id="profileview" style="font-size:13px;line-height:1.8;color:var(--tx)"></div>
+          <div style="display:flex;gap:6px;margin-top:9px;flex-wrap:wrap">
+            <button class="pri" id="profileEdit">修改学习档案</button>
+          </div>
+        </div>
         <div class="card2">
           <h2>模型接口</h2>
           <div class="hint">填完点测试。数据只存在这台电脑的浏览器里，不会上传。</div>
@@ -1827,6 +1870,153 @@ const GX_SYNC=(function(){
 window.GX_SYNC=GX_SYNC;
 const LS={g(k,d){try{const v=localStorage.getItem(P+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
           s(k,v){try{localStorage.setItem(P+k,JSON.stringify(v));return 1}catch(e){alert('本地存储写入失败（可能已满）');return 0}}};
+/* V2 新模型数据：独立命名空间，和 V1 课堂的 gx.* 分开。
+   阶段 3 先只有学习档案；后续知识点/证据/掌握/复习也走这里。 */
+const LS2={g(k,d){try{const v=localStorage.getItem('gxv2.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
+           s(k,v){try{localStorage.setItem('gxv2.'+k,JSON.stringify(v));return 1}catch(e){alert('本地存储写入失败（可能已满）');return 0}},
+           d(k){try{localStorage.removeItem('gxv2.'+k)}catch(e){}}};
+
+/* 学习档案：首个试点只开放高中 / 高一 / 数学；其他选项保留在列表里，
+   置灰显示，等阶段 4 的知识体系扩展后再打开。 */
+const PROFILE_VERSION=1;
+const PROFILE_STAGES=[
+  {id:'junior',name:'初中',desc:'后续开放',enabled:false},
+  {id:'senior',name:'高中',desc:'首个试点',enabled:true},
+  {id:'university',name:'大学',desc:'后续开放',enabled:false}
+];
+const PROFILE_GRADES=[
+  {id:'senior_1',stage:'senior',name:'高一',desc:'人教 A 版必修第一册',enabled:true},
+  {id:'senior_2',stage:'senior',name:'高二',desc:'后续开放',enabled:false},
+  {id:'senior_3',stage:'senior',name:'高三',desc:'后续开放',enabled:false}
+];
+const PROFILE_SUBJECTS=[
+  {id:'math',name:'数学',desc:'首个试点',enabled:true},
+  {id:'physics',name:'物理',desc:'后续开放',enabled:false},
+  {id:'chemistry',name:'化学',desc:'后续开放',enabled:false}
+];
+const PROFILE_GOALS=[
+  {id:'sync',name:'同步学习',desc:'跟着学校进度走'},
+  {id:'foundation',name:'补基础',desc:'先把前置补上'},
+  {id:'exam',name:'备考',desc:'按考试要求复习'}
+];
+const PROFILE_CURRICULUM='pep_a_2019';
+const PROFILE_CURRICULUM_LABEL='人教 A 版（2019）';
+let PROFILE_DRAFT=null, PROFILE_MODE='first';
+
+function profileFind(list,id){for(let i=0;i<list.length;i++){if(list[i].id===id)return list[i]}return null}
+function profileStageLabel(id){const x=profileFind(PROFILE_STAGES,id);return x?x.name:''}
+function profileGradeLabel(id){const x=profileFind(PROFILE_GRADES,id);return x?x.name:''}
+function profileSubjectLabel(id){const x=profileFind(PROFILE_SUBJECTS,id);return x?x.name:''}
+function profileGoalLabel(id){const x=profileFind(PROFILE_GOALS,id);return x?x.name:''}
+function profileLabel(p){
+  if(!p)return '未设置';
+  return [profileStageLabel(p.stage),profileGradeLabel(p.grade),profileSubjectLabel(p.subject),profileGoalLabel(p.goal)]
+    .filter(function(x){return !!x}).join(' · ');
+}
+function profileGet(){
+  const p=LS2.g('profile',null);
+  if(!p||typeof p!=='object'||Array.isArray(p)||p.version!==PROFILE_VERSION)return null;
+  const stage=profileFind(PROFILE_STAGES,p.stage);
+  const grade=profileFind(PROFILE_GRADES,p.grade);
+  const subject=profileFind(PROFILE_SUBJECTS,p.subject);
+  if(!stage||!stage.enabled||!grade||!grade.enabled||grade.stage!==stage.id)return null;
+  if(!subject||!subject.enabled||!profileFind(PROFILE_GOALS,p.goal))return null;
+  return p;
+}
+function profileGateEnabled(){
+  /* jsdom 没有布局，现有 55 套回归默认不弹档案向导；
+     test_profile.js 用 __AISTUDY_FORCE_PROFILE__ 打开它。 */
+  return !!window.__AISTUDY_FORCE_PROFILE__ || !/jsdom/i.test(String(navigator.userAgent||''));
+}
+function profileDefaultDraft(){
+  const p=profileGet();
+  if(p)return {stage:p.stage,grade:p.grade,subject:p.subject,goal:p.goal};
+  const stage=(PROFILE_STAGES.filter(function(x){return x.enabled})[0]||{}).id||'';
+  const grade=(PROFILE_GRADES.filter(function(x){return x.stage===stage&&x.enabled})[0]||{}).id||'';
+  const subject=(PROFILE_SUBJECTS.filter(function(x){return x.enabled})[0]||{}).id||'';
+  return {stage:stage,grade:grade,subject:subject,goal:''};
+}
+function profileOptionHtml(item,kind,active){
+  return '<button type="button" class="lh-opt'+(active?' on':'')+'" data-pkind="'+kind+'" data-pid="'+esc(item.id)+'"'
+    +(item.enabled===false?' disabled':'')+'>'
+    +'<span class="lh-radio"></span><b>'+esc(item.name)+'</b><p>'+esc(item.desc||'')+'</p></button>';
+}
+function profileRenderOptions(){
+  const d=PROFILE_DRAFT;if(!d)return;
+  const stageBox=$('psStage'),gradeBox=$('psGrade'),subjectBox=$('psSubject'),goalBox=$('psGoal');
+  if(!stageBox||!gradeBox||!subjectBox||!goalBox)return;
+  stageBox.innerHTML=PROFILE_STAGES.map(function(x){return profileOptionHtml(x,'stage',x.id===d.stage)}).join('');
+  gradeBox.innerHTML=PROFILE_GRADES.filter(function(x){return x.stage===d.stage})
+    .map(function(x){return profileOptionHtml(x,'grade',x.id===d.grade)}).join('')||'<span class="tag">这个阶段还没有开放年级</span>';
+  subjectBox.innerHTML=PROFILE_SUBJECTS.map(function(x){return profileOptionHtml(x,'subject',x.id===d.subject)}).join('');
+  goalBox.innerHTML=PROFILE_GOALS.map(function(x){return profileOptionHtml(x,'goal',x.id===d.goal)}).join('');
+  [stageBox,gradeBox,subjectBox,goalBox].forEach(function(box){
+    Array.prototype.forEach.call(box.querySelectorAll('[data-pkind]'),function(btn){
+      btn.onclick=function(){
+        if(btn.disabled)return;
+        const kind=btn.getAttribute('data-pkind'),id=btn.getAttribute('data-pid');
+        if(kind==='stage'){
+          PROFILE_DRAFT.stage=id;
+          const first=PROFILE_GRADES.filter(function(x){return x.stage===id&&x.enabled})[0];
+          PROFILE_DRAFT.grade=first?first.id:'';
+        }else{
+          PROFILE_DRAFT[kind]=id;
+        }
+        profileRenderOptions();
+      };
+    });
+  });
+  const ready=!!(d.stage&&d.grade&&d.subject&&d.goal);
+  const save=$('psSave');if(save)save.disabled=!ready;
+  const status=$('psStatus');if(status)status.textContent=ready?('已选：'+profileLabel(d)):'还差一个学习目标';
+}
+function renderProfileSetup(mode){
+  PROFILE_MODE=mode||'first';
+  PROFILE_DRAFT=profileDefaultDraft();
+  const title=$('psTitle'),lead=$('psLead'),close=$('psClose'),save=$('psSave');
+  if(title)title.textContent=PROFILE_MODE==='edit'?'修改学习档案':'先认识一下你';
+  if(lead)lead.textContent=PROFILE_MODE==='edit'
+    ?'修改后从下一次学习起生效；已有的课程、对话和记录不受影响。'
+    :'这些信息决定教学起点、难度和知识点范围。只存在这台设备上，随时可以在设置里修改。';
+  if(close)close.hidden=PROFILE_MODE!=='edit';
+  if(save)save.textContent=PROFILE_MODE==='edit'?'保存修改':'保存并开始 →';
+  profileRenderOptions();
+  const box=$('psetup');if(box)box.hidden=false;
+}
+function openProfileSetup(mode){renderProfileSetup(mode||'first')}
+function closeProfileSetup(){const box=$('psetup');if(box)box.hidden=true}
+function saveProfile(){
+  const d=PROFILE_DRAFT;
+  if(!d||!d.stage||!d.grade||!d.subject||!d.goal){toast('先把四段选完再保存');return}
+  const old=profileGet();
+  const now=new Date().toISOString();
+  const p={
+    version:PROFILE_VERSION,
+    id:old&&old.id?old.id:('lp-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8)),
+    stage:d.stage,
+    grade:d.grade,
+    subject:d.subject,
+    goal:d.goal,
+    curriculum:PROFILE_CURRICULUM,
+    createdAt:old&&old.createdAt?old.createdAt:now,
+    updatedAt:now
+  };
+  if(!LS2.s('profile',p))return;
+  const wasFirst=PROFILE_MODE==='first';
+  closeProfileSetup();
+  PROFILE_DRAFT=null;PROFILE_MODE='first';
+  renderProfileCard();
+  toast(wasFirst?'学习档案已保存 · 开始今天的学习':'学习档案已更新');
+  if(wasFirst&&!startedSess()&&LS.g('view','lesson')==='lesson')openLaunch();
+}
+function renderProfileCard(){
+  const box=$('profileview');if(!box)return;
+  const p=profileGet();
+  if(!p){box.innerHTML='<span style="color:var(--tx3)">还没设置。首次使用会先走四段向导。</span>';return}
+  box.innerHTML='<b>'+esc(profileLabel(p))+'</b><br>'
+    +'<span style="color:var(--tx3)">教材：'+esc(PROFILE_CURRICULUM_LABEL)
+    +' · 创建：'+esc(String(p.createdAt||'').slice(0,10))+'</span>';
+}
 /* 课堂偏好：学习者自己写的一段长期要求，跟着备份走（gx. 前缀自动包含）。
    每次提问现算 sysMsg()，所以「从下一次发言起生效」是天然成立的。 */
 let PREF=LS.g('pref','');
@@ -2981,6 +3171,10 @@ onId('lhClose',function(){
 });
 onId('lhTheme',function(){DARK=!DARK;LS.s('theme',DARK?'dark':'light');applyTheme()});
 onId('ltheme',function(){DARK=!DARK;LS.s('theme',DARK?'dark':'light');applyTheme()});
+onId('psTheme',function(){DARK=!DARK;LS.s('theme',DARK?'dark':'light');applyTheme()});
+onId('psSave',saveProfile);
+onId('psClose',function(){if(PROFILE_MODE==='edit')closeProfileSetup()});
+onId('profileEdit',function(){openProfileSetup('edit')});
 onId('lhStart',function(){
   markBegun();syncLockUI();   /* 选完这一节就定下来：伙伴和节奏从这一刻起锁住，直到开新的一节 */
   closeLaunch();
@@ -6161,7 +6355,7 @@ const siteReady=(async function(){
   const inventory=checkPacks();
   applyLite();
   initPrefUI();
-  applySessWho();renderModes();applyHabit();updTok();renderSym();syncSymToggle();renderTts();updTts();renderMic();renderVoiceName();renderShell();renderIdCard();migrateFreeChat();initChatSessions();renderChat();renderCourseTree();syncGuideHint();syncNavGroup(LS.g('view','lesson'));
+  applySessWho();renderModes();applyHabit();updTok();renderSym();syncSymToggle();renderTts();updTts();renderMic();renderVoiceName();renderShell();renderIdCard();renderProfileCard();migrateFreeChat();initChatSessions();renderChat();renderCourseTree();syncGuideHint();syncNavGroup(LS.g('view','lesson'));
   const videosReady=inventory.then(vLoad).catch(function(e){storeWarn(e,'网课库')});
   MS=MS.filter(function(m){return m&&m.c});
   reloadMsgs();
@@ -6185,6 +6379,9 @@ const siteReady=(async function(){
      这一节点过「开始上课」或已经有我发的话就不弹，系统自动写的开场白不算。 */
   if(rv==='lesson'&&!startedSess())openLaunch();
   else renderShell();
+  /* 首次使用：档案向导盖在最上层；后面的开课向导 / 页面照常准备好。
+     真实浏览器必走；jsdom 回归默认跳过，test_profile.js 用 __AISTUDY_FORCE_PROFILE__ 打开。 */
+  if(!profileGet()&&profileGateEnabled())openProfileSetup('first');
   try{
     /* 刷新后回到上次待着的那一页。放在这儿而不是启动那一刻：
        进度页/闪卡页要等教材读完才渲染得出东西，太早切过去只会看到一片空。 */

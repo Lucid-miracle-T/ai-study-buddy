@@ -10,7 +10,8 @@
     'gx.meth.archive',
     'gx.qden', 'gx.act', 'gx.sendkey', 'gx.fsz', 'gx.syma', 'gx.symt', 'gx.tts',
     'gx.ttsrate', 'gx.theme', 'gx.stats', 'gx.view', 'gx.guide.seen', 'gx.hasbook',
-    'gx.wfilter', 'gx.cfg'
+    'gx.wfilter', 'gx.cfg',
+    'gxv2.profile'
   ]);
   const prefixes = ['gx.bkn.', 'gx.msgs.', 'gx.prog.', 'gx.ctx.', 'gx.csel.',
     'gx.sess.', 'gx.cur.', 'gx.chat.log.'];
@@ -104,7 +105,7 @@
       return Array.isArray(value) && value.every(item => typeof item === 'string');
     }
     if (key === 'gx.prog' || key.startsWith('gx.prog.')
-        || ['gx.cfg', 'gx.myps', 'gx.pm', 'gx.me', 'gx.avatars', 'gx.stats'].includes(key)) {
+        || ['gx.cfg', 'gx.myps', 'gx.pm', 'gx.me', 'gx.avatars', 'gx.stats', 'gxv2.profile'].includes(key)) {
       return value === null || isRecord(value);
     }
     return true;
@@ -206,7 +207,7 @@
           continue;
         }
         if (!storageKeyAllowed(key)) {
-          if (key.startsWith('gx.')) { skippedKeys++; unknownKeys.push(redactKeyName(key)); }
+          if (key.startsWith('gx.') || key.startsWith('gxv2.')) { skippedKeys++; unknownKeys.push(redactKeyName(key)); }
           continue;
         }
         const raw = storage.getItem(key);
