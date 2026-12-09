@@ -3,14 +3,12 @@
 ## 仓库状态
 
 - **记录日期**：2026-12-09
-- **当前分支**：`codex/v2-stage2`
-- **HEAD**：`d41f31605c8408b5f9e479324fa1081cb75bd2d4`
-- **工作区**：阶段 2 改动未提交；此前未提交的 `teaching-turn.js`、`hackathon-delivery/`、项目文档等仍保留，未回滚。
+- **当前分支**：`codex/v2-stage3`
+- **HEAD**：`725dddc`（阶段 2 的文档提交；阶段 3 改动尚未提交）
+- **工作区**：阶段 3 改动未提交；`hackathon-delivery/` 仍未跟踪，未混入阶段 3。
 - **仓库形态**：纯静态单页站点，主要入口是根目录 `index.html`，配置为 `site-config.json`，无 `package.json` 构建入口。
 
 ## 已实现的 V1 能力
-
-当前代码已经提供或部分提供以下能力：
 
 - AI 课堂对话、流式响应、多个服务商和 BYOK/代理配置：`index.html` 中的 `PROV`、`sysMsg`、`ask`。
 - 人格和五种教学模式：`PERSONA`、`MODE` 以及提示词组装逻辑。
@@ -25,37 +23,47 @@
 
 - `ai-transport.js`：BYOK/代理统一请求边界，SSE 分片解析、取消、超时（默认 120 秒）、HTTP 错误归一化、代理凭证排除。
 - `tutor-protocol.js`：`tutor-protocol-v1` 纯数据契约，包含 `TeachingAction`、`TutorTurnRequest`、`TutorStreamEvent`、`QuestionSpec`、`EvidenceDraft` 及运行时校验；不落库、不接 UI。
-- `index.html`：加载两个模块；`requestAI` 改为薄适配器；群聊 `chatOne` 改用同一传输层。UI、提示词、教学模式不变。
-- 测试：`tests/test_ai_transport.js`、`tests/test_tutor_protocol.js`；`tests/site-html.js` 帮 jsdom 内联本地模块；`tests/test_proxy.js` 补了统一传输与源码约束检查。
-- 全量测试：**55/55 通过，用时 278.6 秒**（jsdom；`NODE_PATH` 指向 `work/test-tools/node_modules`）。
+- `index.html`：加载两个模块；`requestAI` 改为薄适配器；群聊 `chatOne` 改用同一传输层。
+- 已提交并推送：`f1bba2e`（代码/测试）、`725dddc`（文档）。
+
+## V2 阶段 3（2026-12-09 完成）
+
+- 新增 `gxv2.profile` 学习档案：`version`、`id`、`stage`、`grade`、`subject`、`goal`、`curriculum`、`createdAt`、`updatedAt`。
+- 新增 `LS2` 读写 helper，前缀 `gxv2.`；V1 课堂继续写 `gx.*`，两者分开。
+- 新增首次使用四段全屏向导 `#psetup`：教育阶段 → 年级 → 学科 → 学习目标；首个试点只开放高中 / 高一 / 数学，其他选项置灰。
+- 设置页新增“学习档案”卡片，可查看摘要并修改；修改保留 `id` 和 `createdAt`。
+- 数据安全：`full-data-export.js` 白名单加入 `gxv2.profile`；`backup-validator.js` 接受并校验档案；未知 `gxv2.*` 只给 warning；白名单审计测试扩展到 `LS2`。
+- 测试：新增 `tests/test_profile.js`；全量 jsdom **56/56 通过，用时 281.1 秒**；浏览器教学回合测试、浏览器完整导出测试通过；真实 Chromium 1280×900 跑了档案向导保存与设置页卡片。
 - 未提交、未推送。
 
 ## 当前架构事实
 
-- 大部分页面、状态、提示词、渲染和事件逻辑集中在 `index.html`，模块边界仍然较弱；阶段 2 只把 AI 传输和协议契约抽了出来。
-- 课程、消息、进度和偏好仍使用 `gx.*` localStorage 键；教材存放在 IndexedDB `gxbook.ch`，网课存放在 `gxvid.vid`。
-- `gxv2.*` 命名空间、学习档案、知识点、学习证据、掌握状态、复习项尚未实现。
-- 现有学习状态以课程、章节进度、消息、错题、闪卡和统计为主，尚未形成统一的教育阶段—年级—学科—知识点—学习证据模型。
-- 当前 AI 自适应仍主要来自静态系统提示词、用户选择的人格/模式/节奏和已选教材上下文；结构化掌握判断、错误诊断记忆和跨会话教学策略仍需建设。
-- `tutor-protocol.js` 目前只被测试使用，还没有进入课堂或存储流程。
+- 大部分页面、状态、提示词、渲染和事件逻辑仍集中在 `index.html`；阶段 2 只抽出了 AI 传输和协议契约，阶段 3 只加了档案与 `gxv2.*`。
+- V1 课程、消息、进度和偏好继续用 `gx.*`；教材在 IndexedDB `gxbook.ch`，网课在 `gxvid.vid`。
+- `gxv2.*` 目前只有 `gxv2.profile`；知识点、学习证据、掌握状态、复习项尚未实现。
+- 学习档案只是后续知识点映射的锚点，目前还没有和 V1 课程/节建立强绑定，也没有进入 `sysMsg()`。
+- `tutor-protocol.js` 仍只被测试使用，还没有进入课堂或存储流程。
 - 现有 `teaching-turn.js` 是独立的最小教学回合实验，和 `tutor-protocol.js` 不混用。
+- 首次档案向导在 jsdom 回归中默认跳过（`__AISTUDY_FORCE_PROFILE__` 打开）；真实浏览器必走。
 
 ## 测试与验证
 
-- 全量 jsdom 测试 55/55 通过。
-- 新增测试覆盖：BYOK/代理请求形态、代理凭证排除、SSE 分片/CRLF、取消、超时、错误归一化、协议字段校验。
-- 未运行浏览器端 `ai-transport.js` 实测；现有 `tests/browser_teaching_turn.cjs` 也未在本轮运行（需要 playwright-core）。
-- 没有新增 localStorage 键，没有改备份格式，没有改 UI 行为。
+- 全量 jsdom 测试 **56/56 通过**。
+- 新增覆盖：首次档案向导、四段选择、保存、刷新后跳过、设置页修改、损坏档案重新走向导。
+- 备份覆盖：完整导出包含 `gxv2.profile`；校验器接受合法档案、拒绝版本/字段错误；未知 `gxv2.*` 只警告。
+- 真实浏览器：`browser_teaching_turn.cjs`、`browser_full_data_export.cjs` 通过；档案向导在 1280×900 真 Chromium 截图确认。
+- 没有改 V1 数据键和现有备份格式；`gxv2.profile` 是新增可选键，`dataSchemaVersion` 仍为 1。
+- 未在 360px 窄屏逐项量档案向导；`.lh-*` 已有响应式规则，但还没有专项截图/尺寸数据。
 
 ## 当前主要遗留问题
 
-1. 代理后端尚未实现：阶段 2 只定义了客户端契约；匿名令牌、每日额度、限流和付费包还是后续阶段。
-2. `tutor-protocol.js` 还没有接入课堂、学习档案或存储；协议目前只是契约和测试。
-3. 学习数据缺少统一的知识点、学习证据和掌握状态模型。
-4. 传输层没有重试/退避；超时固定 120 秒，未做可配置。
-5. 浏览器端对 `ai-transport.js` 的真机验证未做；jsdom 通过不等于真实浏览器通过。
-6. 阶段 3–6 的新持久化数据还必须按 ROADMAP 的数据安全闸门补导出白名单、版本兼容和回滚测试。
+1. 学习档案目前只支持“高中 / 高一 / 数学”这一种组合；其他阶段、年级、学科置灰。
+2. 阶段 4 的知识点体系尚未建立；档案还没有被知识点、证据或教学流程使用。
+3. 代理后端尚未实现：匿名令牌、每日额度、限流和付费包仍是后续阶段。
+4. `tutor-protocol.js` 还没有接入课堂、档案或存储。
+5. 传输层没有重试/退避；超时固定 120 秒，未做可配置。
+6. 后续 `gxv2.*` 数据（知识点/证据/掌握/复习）还需要决定备份 `dataSchemaVersion` 是否升级，并补导出白名单、回滚和版本兼容测试。
 
 ## 下一步
 
-阶段 3：学习档案与 V2 入口。需要新增 `LearnerProfile` 读写边界、首次使用四步向导、`gxv2.*` 命名空间和导出白名单；在正式交付前先补数据安全闸门。具体知识点清单、免费额度和未成年政策仍待确认。
+阶段 4：高中数学有限知识体系。建立 `KnowledgeNode`、前置关系、教材章节映射和首批 30–60 个知识点，并补数据安全闸门；同时确定 `gxv2.*` 后续键的备份版本策略。
