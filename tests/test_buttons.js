@@ -4,6 +4,7 @@
  */
 const fs = require('fs');
 const { JSDOM, VirtualConsole } = require('jsdom');
+const { inlineLocalScripts } = require('./site-html');
 
 function installIDB(win) {
   const dbs = new Map();
@@ -45,7 +46,7 @@ function installIDB(win) {
   const vc = new VirtualConsole();
   vc.on('jsdomError', e => errors.push('jsdomError: ' + (e.message || e)));
 
-  const html = fs.readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
+  const html = inlineLocalScripts(fs.readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8'));
   const dom = new JSDOM(html, {
     url: 'https://x.test/', runScripts: 'dangerously', pretendToBeVisual: true,
     virtualConsole: vc,

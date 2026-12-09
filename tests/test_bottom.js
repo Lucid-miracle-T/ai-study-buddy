@@ -16,6 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const { JSDOM, VirtualConsole } = require('jsdom');
+const { inlineLocalScripts } = require('./site-html');
 
 function installIDB(win) {
   const m = new Map();
@@ -40,8 +41,8 @@ function installIDB(win) {
   };
 }
 
-const HTML = () => fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')
-  .replace(/<script src="https:[^"]+"><\/script>/g, '');
+const HTML = () => inlineLocalScripts(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')
+  .replace(/<script src="https:[^"]+"><\/script>/g, ''));
 
 const MSGS = [
   { r: 'assistant', c: '先说说行列式在讲什么。' },

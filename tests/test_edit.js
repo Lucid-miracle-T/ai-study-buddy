@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const { JSDOM, VirtualConsole } = require('jsdom');
+const { inlineLocalScripts } = require('./site-html');
 
 function installIDB(win) {
   const m = new Map();
@@ -70,8 +71,8 @@ const REPLY = '好$M_{32}$，按行展开。';
     errors.push('jsdomError: ' + m);
   });
 
-  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')
-    .replace(/<script src="https:[^"]+"><\/script>/g, '');
+  const html = inlineLocalScripts(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')
+    .replace(/<script src="https:[^"]+"><\/script>/g, ''));
   let fetchCount = 0;
   const dom = new JSDOM(html, {
     url: 'https://x.test/', runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc,

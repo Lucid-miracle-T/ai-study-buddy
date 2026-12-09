@@ -16,10 +16,11 @@
 const fs = require('fs');
 const path = require('path');
 const { JSDOM, VirtualConsole } = require('jsdom');
+const { inlineLocalScripts } = require('./site-html');
 
 const ROOT = path.join(__dirname, '..');
 const SRC = () => fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-const HTML = () => SRC().replace(/<script src="https:[^"]+"><\/script>/g, '');
+const HTML = () => inlineLocalScripts(SRC().replace(/<script src="https:[^"]+"><\/script>/g, ''));
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 function installIDB(win) {
@@ -113,6 +114,7 @@ async function ready(b) {
   const log = s => out.push(s);
   const ok = (c, m) => { log((c ? '✓ ' : '✗ ') + m); if (!c) errors.push(m); };
   const src = SRC();
+  const transport = fs.readFileSync(path.join(ROOT, 'ai-transport.js'), 'utf8');
 
   /* ============ 1. 没填代理：BYOK 一字不变 ============ */
   log('=== 1. 默认仍是 BYOK，行为不变 ===');
@@ -321,7 +323,8 @@ async function ready(b) {
   ok(src.indexOf("const PX_BASE='https://api.deepseek.com/v1'") >= 0, '代理上游常量写死在前端，不随用户设置页漂移');
   const al = (src.match(/function applyLite\(\)\{[\s\S]*?\n\}/) || [''])[0];
   ok(!!al && al.indexOf('pxurl') < 0 && al.indexOf('pxinv') < 0, 'applyLite 没把代理卡片一起隐藏（体验版也能用）');
-  ok(src.indexOf('/api/chat') >= 0 && src.indexOf('X-Invite-Code') >= 0, '绝对端点与自定义头都在');
+  ok((src + transport).indexOf('/api/chat') >= 0 && (src + transport).indexOf('X-Invite-Code') >= 0, '绝对端点与自定义头都在');
+  ok(src.indexOf('ai-transport.js') >= 0, 'index.html 引入传输模块');
 
   log('');
   if (errors.length) { console.log(out.join('\n')); console.log(''); console.log('失败 ' + errors.length + ' 项：'); errors.forEach(e => console.log('  ✗ ' + e)); process.exit(1); }

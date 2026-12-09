@@ -1242,8 +1242,16 @@ body.mobile .gd-row button{margin-left:auto}
       <div class="bar" id="lbar2" style="background:#faf9f6">
         <button class="sm" id="gen">把本轮变闪卡</button>
         <button class="sm" id="exp2">导出笔记</button>
+        <button class="sm" id="teachExpOpen" title="打开最小教学回合实验，不替换普通课堂">教学实验</button>
         <span class="sp"></span>
         <button class="sm" id="clr">清空会话</button>
+      </div>
+      <div id="teachExp" hidden style="margin:8px 10px;border:1px solid var(--blue-line);border-radius:10px;background:var(--blue-bg);padding:10px">
+        <div style="display:flex;gap:8px;align-items:center"><b>最小教学回合实验</b><span class="tag" id="teachExpState">未开始</span><span class="sp"></span><button class="sm" id="teachExpClose">关闭</button></div>
+        <div id="teachExpMeta" style="font-size:11px;color:var(--tx2);margin:6px 0"></div>
+        <div id="teachExpLog" style="max-height:260px;overflow:auto;background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:8px;margin:6px 0"></div>
+        <div style="display:flex;gap:6px;align-items:flex-end"><textarea id="teachExpInput" rows="2" placeholder="回答诊断或检查问题"></textarea><button class="sm pri" id="teachExpSend">发送</button><button class="sm" id="teachExpStop">结束本轮</button></div>
+        <div style="font-size:11px;color:var(--tx3);margin-top:5px">实验回合只保存在内存中，刷新后不会恢复，也不会写入新的数据键。</div>
       </div>
       <div id="msgs"><div class="wrap" id="mw"></div></div>
       <div id="symbar"><div class="wrap">
@@ -1717,6 +1725,9 @@ body.mobile .gd-row button{margin-left:auto}
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" integrity="sha384-/TQbtLCAerC3jgaim+N78RZSDYV7ryeoBCVqTuzRrFec2akfBkHS7ACQ3PQhvMVi" crossorigin="anonymous" onerror="loadAlt(MD_SRC,0)"></script>
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js" integrity="sha384-+VfUPEb0PdtChMwmBcBmykRMDd+v6D/oFmB3rZM/puCMDYcIvF968OimRh4KQY9a" crossorigin="anonymous" onerror="loadAlt(DP_SRC,0)"></script>
+<script src="ai-transport.js"></script>
+<script src="tutor-protocol.js"></script>
+<script src="teaching-turn.js"></script>
 <script>
 const P='gx.';
 /* ---------- cross-tab write coordination ----------
@@ -2459,6 +2470,7 @@ function migratePack(key,files){
 }
 function switchCourse(k){
   if(k===COURSE)return false;
+  if(typeof invalidateTeachingExperiment==='function')invalidateTeachingExperiment('course-changed');
   saveCourseData();saveMs();
   COURSE=k;LS.s('course',COURSE);
   if(packByKey(k))migratePack(k,packByKey(k).files);
@@ -2634,6 +2646,7 @@ function sessMenu(id,anchor){
 }
 function switchSess(id){
   if(id===CURS)return;
+  if(typeof invalidateTeachingExperiment==='function')invalidateTeachingExperiment('session-changed');
   saveMs();
   CURS=id;saveSess();
   applySessWho();      /* 先换人再重绘：气泡上的伙伴名与系统提示词都得跟上这一节 */
@@ -3761,6 +3774,7 @@ function renderBook(){
   renderFoot();
 }
 function toggleCtx(id){
+  if(typeof invalidateTeachingExperiment==='function')invalidateTeachingExperiment('chapter-context-changed');
   const i=CTX.indexOf(id);if(i>=0)CTX.splice(i,1);else CTX.push(id);
   setSessCtx();          /* 只写回当前这一节：别的节勾的章节一律不动 */
   renderChips();renderBook();
@@ -3768,6 +3782,7 @@ function toggleCtx(id){
   toast('第 '+(sessIdx(CURS)+1)+' 节 · 带 '+CTX.length+' 章（只影响本节）');
 }
 function openCh(c){
+  if(typeof invalidateTeachingExperiment==='function'&&curCh!==c.id)invalidateTeachingExperiment('chapter-changed');
   PR[c.id]=PR[c.id]===undefined?1:PR[c.id];saveCourseData();
   $('rw').innerHTML='<div class="meta">'+esc(c.file.replace('.md',''))+' · '+titleHtml(c.title)
     +' · 状态 <select class="sm2" id="prsel"><option value="0">未学</option><option value="1">在学</option><option value="2">已掌握</option></select></div>'
@@ -4475,17 +4490,15 @@ function sysMsg(){
       +'\n这是学习者长期写下的课堂要求，优先级高于人格与本轮模式；若与当场发出的节奏命令冲突，以当场命令为准。':'')
     +'\n\n'+EXIT;
 }
-/* 代理返回的都是可操作的配置/额度错误，别让它们表现成一句生硬的 HTTP 状态。 */
-function pxErr(code,j,raw){
-  const e=j&&j.error||'';
-  if(code===401)return '邀请码不对或已失效（401）。到「设置 · 课堂代理」核对，或清空代理地址改回自己填 Key。';
-  if(code===402)return '这个邀请码的免费额度用完了（402）。找发码的人续额度；也可以清空代理地址，改用自己的 API Key 继续学。';
-  if(code===429)return '问得太快了（429），代理每分钟限 '+((j&&j.retryAfter)||60)+' 次左右，缓一下再发。';
-  if(code===403)return '当前网址不在代理的允许列表里（403）。只有主站和 GitHub 体验版被放行。';
-  if(e==='NO_UPSTREAM_KEY')return '代理服务端还没配模型 Key（500），让管理员设置 DEEPSEEK_KEY。';
-  if(code===502)return '代理连不上模型服务（502），稍后再试。';
-  if(e==='UPSTREAM_NOT_ALLOWED')return '代理不允许这个上游地址（400），检查设置里的接口地址。';
-  return '代理返回错误：'+raw;
+/* 统一请求传输边界。普通课堂继续由 ask 管理消息与 DOM，教学实验只复用
+   这条 BYOK / 代理 / SSE / AbortController 链路，不共享教学状态。 */
+function aiConfig(){
+  if(proxyOn())return {mode:'proxy',proxy:{url:PX.url,invite:PX.invite,model:PX_MODEL,base:PX_BASE}};
+  return {mode:'byok',byok:{key:$('key').value.trim(),base:$('base').value.trim(),model:$('model').value.trim()}};
+}
+async function requestAI(pack,opt){
+  if(typeof AITransport==='undefined')throw new Error('AI 传输模块未载入，刷新页面再试');
+  return AITransport.request(window.fetch.bind(window),aiConfig(),pack,opt||{});
 }
 async function ask(text,opt){
   opt=opt||{};
@@ -4517,37 +4530,16 @@ async function ask(text,opt){
   const myCtrl=ctrl;
   let full='';   /* 提到 try 外：catch 里也要用（原来在 try 内用 let 声明，abort 时 catch 反而抛错） */
   try{
-    /* 走代理：绝对 URL + X-Invite-Code，绝不带上自己的 API Key；
-       base/model 固定为服务端持 Key 的那家，避免把用户设置页里的智谱地址传过去必然 401。
-       没填代理时，下面这个三元组的右半边与改动前一字不差。 */
-    const ep=usePx?PX.url.replace(/\/+$/,'')+'/api/chat':base.replace(/\/+$/,'')+'/chat/completions';
-    const hd=usePx?{'Content-Type':'application/json','X-Invite-Code':PX.invite}
-                  :{'Content-Type':'application/json','Authorization':'Bearer '+key};
-    const bd=usePx?{model:PX_MODEL,base:PX_BASE,messages:pack,temperature:opt.temp||0.6,stream:true}
-                  :{model:$('model').value.trim(),messages:pack,temperature:opt.temp||0.6,stream:true};
-    let r;
-    try{r=await fetch(ep,{method:'POST',signal:ctrl.signal,headers:hd,body:JSON.stringify(bd)})}
-    catch(fe){
-      if(usePx)throw new Error('连不上课堂代理（'+PX.url+'）。检查地址是不是 HTTPS；也可以到「设置」清空代理地址，继续用自己填的 API Key。');
-      throw fe;
-    }
-    if(!r.ok){let m=r.status+' '+r.statusText,j=null;try{j=await r.json()}catch(e){}
-      if(j&&j.error)m+=' '+(j.error.message||j.error);else if(j)m+=' '+JSON.stringify(j).slice(0,150);
-      throw new Error(usePx?pxErr(r.status,j,m):m)}
-    const rd=r.body.getReader(),dc=new TextDecoder();let buf='';
-    for(;;){const o=await rd.read();if(o.done)break;
-      buf+=dc.decode(o.value,{stream:true});const ls=buf.split('\n');buf=ls.pop();
-      for(const l of ls){if(!l.startsWith('data: '))continue;const p=l.slice(6).trim();if(p==='[DONE]')continue;
-        try{const j=JSON.parse(p);const dd=j.choices&&j.choices[0]&&j.choices[0].delta&&j.choices[0].delta.content;
-          if(dd){full+=dd;el.innerHTML=md(full);
-            if(COURSE===myCourse&&CURS===mySess){
-              /* 切走过又切回来时 reloadMsgs 重建过 DOM，正在渲染的 el 成了游离节点——
-                 把它挂回列表末尾，回答就在原地继续往下长 */
-              const host=el.closest('.msg');
-              if(!el.isConnected&&host)$('mw').appendChild(host);
-              if(PINB)toBottom();
-            }}
-          if(j.usage){ST.i+=j.usage.prompt_tokens||0;ST.o+=j.usage.completion_tokens||0;LS.s('stats',ST)}}catch(e){}}}
+    full=await requestAI(pack,{signal:ctrl.signal,temp:opt.temp===undefined?0.6:opt.temp,
+      onChunk:function(text){full=text;el.innerHTML=md(full);
+        if(COURSE===myCourse&&CURS===mySess){
+          /* 切走过又切回来时 reloadMsgs 重建过 DOM，正在渲染的 el 成了游离节点——
+             把它挂回列表末尾，回答就在原地继续往下长 */
+          const host=el.closest('.msg');
+          if(!el.isConnected&&host)$('mw').appendChild(host);
+          if(PINB)toBottom();
+        }},
+      onUsage:function(usage){ST.i+=usage.prompt_tokens||0;ST.o+=usage.completion_tokens||0;LS.s('stats',ST)}});
     if(!full){full='（没有返回内容，检查接口地址与模型名）';el.innerHTML=md(full)}
     /* 回答写回「这次对话属于的那门课那一节」，而不是此刻所在的课/节 */
     if(COURSE===myCourse){
@@ -4588,6 +4580,176 @@ async function ask(text,opt){
     return;
   }finally{BUSY=false;document.body.classList.remove('busy');if(ctrl===myCtrl)$('stop').disabled=true}
 }
+/* ---------- 最小教学回合实验 ----------
+   这是独立的内存实验入口。普通课堂仍走 ask()，实验不新增存储键，
+   也不把模型的自我评价当成程序验证结果。 */
+let TEACH_EXP=null;
+const TEACH_EXP_PROMPT='你正在执行 AI Study Buddy 的最小教学回合实验。严格遵守：一次只做一个诊断问题、一个推理步骤和一个检查问题；不要宣布掌握；不要自行创造教材 sourceRef。若声称引用教材原文，只能填写 sourceQuote，且必须来自提供的正文片段。回复末尾必须放一个 <teaching-protocol> JSON </teaching-protocol> 块。JSON 结构为 {"protocolVersion":"teaching-turn-v1","action":"diagnose|explain|check|repair|needs_clarification","message":"学生可见文本","checkPrompt":"下一次要回答的问题","sourceQuote":"可选原文片段","verificationTask":{"type":"vectorAdd|scalarMultiply|matrixMultiply|linearCombination",...},"modelAssessment":{"result":"correct|incorrect|unknown|not_applicable","reason":"","evidence":""}}。verificationTask 只允许提供明确的数字数组，不要提供答案字段，不要输出代码。';
+function teachExpId(prefix){return prefix+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8)}
+function teachExpChapter(){
+  const id=curCh||((typeof CTX!=='undefined'&&CTX.length)?CTX[0]:'');
+  return CH.filter(function(c){return c&&c.id===id})[0]||null;
+}
+function teachExpWrite(role,text){
+  if(TEACH_EXP)TEACH_EXP.history.push({role:role,text:String(text||'')});
+  const box=$('teachExpLog');if(!box)return;
+  const d=document.createElement('div');d.style.margin='5px 0';
+  const body=typeof md==='function'?md(String(text||'')):esc(String(text||''));
+  d.innerHTML='<b style="color:'+(role==='我'?'#185FA5':'#3B6E4F')+'">'+esc(role)+'</b>：'+body;
+  box.appendChild(d);box.scrollTop=box.scrollHeight;
+}
+function teachExpStatus(text){const s=$('teachExpState');if(s)s.textContent=text}
+function teachExpMeta(){
+  const m=$('teachExpMeta'),e=TEACH_EXP;if(!m||!e)return;
+  m.textContent='课程：'+e.binding.courseKey+' · 学习节：'+e.binding.learningSessionId+' · 章节：'+e.binding.chapterId;
+}
+function teachExpRender(){
+  if(!TEACH_EXP)return;
+  teachExpMeta();
+  const i=$('teachExpInput'),b=$('teachExpSend');
+  const s=TEACH_EXP.turn.view().state;
+  const busy=!!TEACH_EXP.controller;
+  teachExpStatus(busy?'生成中…':s);
+  if(i)i.disabled=busy||['completed','stopped','stale','cancelled','failed'].indexOf(s)>=0;
+  if(b)b.disabled=!!i&&i.disabled;
+}
+function invalidateTeachingExperiment(reason){
+  if(!TEACH_EXP)return;
+  if(TEACH_EXP.controller)try{TEACH_EXP.controller.abort()}catch(e){}
+  TEACH_EXP.controller=null;TEACH_EXP.activeRequest=null;
+  /* 终态不可逆：已完成的回合不被切课/切节/切章节抹成 stale，状态徽标跟着状态机走 */
+  const s=TEACH_EXP.turn.view().state;
+  if(['completed','stopped','stale','cancelled','failed'].indexOf(s)<0){
+    TEACH_EXP.turn.invalidate(reason||'context-changed');
+    teachExpStatus('stale');
+  }
+  teachExpRender();
+}
+function teachExpPacket(action,learnerText){
+  const e=TEACH_EXP,b=e.binding,c=e.chapter;
+  const history=e.history.slice(-8).map(function(x){return {role:x.role==='我'?'user':'assistant',content:x.text}});
+  const protocol='\n\n'+TEACH_EXP_PROMPT+'\n当前动作：'+action+'\n程序绑定章节：'+c.id+' · '+c.title+'\n教材正文片段：\n'+c.txt.slice(0,9000);
+  return [{role:'system',content:protocol}].concat(history).concat([{role:'user',content:learnerText||'请开始本次诊断。'}]);
+}
+function teachExpSafeMessage(text){
+  const s=String(text||'').replace(/<teaching-protocol>[\s\S]*?<\/teaching-protocol>/ig,'').trim();
+  return s||'本轮教学格式无法确认，已安全停止。';
+}
+function teachExpAcceptProtocol(parsed,action){
+  if(!parsed||!parsed.ok)return false;
+  if(action&&parsed.protocol.action!==action)return false;
+  return typeof parsed.protocol.message==='string'||typeof parsed.protocol.checkPrompt==='string';
+}
+function teachExpSourceOk(protocol){
+  if(!protocol||protocol.sourceQuote===undefined)return true;
+  return typeof protocol.sourceQuote==='string'&&protocol.sourceQuote.length>0
+    &&TEACH_EXP&&TEACH_EXP.chapter&&TEACH_EXP.chapter.txt.indexOf(protocol.sourceQuote)>=0;
+}
+async function teachExpRequest(action,learnerText,after,expectedAction){
+  const e=TEACH_EXP;if(!e)return;
+  const view=e.turn.view();
+  if(['completed','stopped','stale','cancelled','failed'].indexOf(view.state)>=0)return;
+  const requestId=teachExpId('req');e.activeRequest=requestId;
+  const ac=new AbortController();e.controller=ac;
+  teachExpStatus('生成中…');teachExpRender();
+  try{
+    const raw=await requestAI(teachExpPacket(action,learnerText),{signal:ac.signal,temp:0.2,
+      onUsage:function(u){ST.i+=u.prompt_tokens||0;ST.o+=u.completion_tokens||0;LS.s('stats',ST)}});
+    if(!TEACH_EXP||TEACH_EXP.activeRequest!==requestId
+      ||['completed','stopped','stale','cancelled','failed'].indexOf(TEACH_EXP.turn.view().state)>=0)return;
+    const parsed=TeachingTurn.parseResponse(raw);
+    if(!teachExpAcceptProtocol(parsed,expectedAction||action)||!teachExpSourceOk(parsed.protocol)){
+      teachExpWrite('伙伴',teachExpSafeMessage(parsed&&parsed.visibleMessage));
+      e.turn.stop('protocol-invalid');teachExpStatus('安全停止：协议或教材引用无法确认');teachExpRender();return;
+    }
+    after(parsed.protocol);
+  }catch(err){
+    if(String(err&&err.name)==='AbortError')return;
+    if(TEACH_EXP&&TEACH_EXP.activeRequest===requestId){
+      teachExpWrite('系统','教学请求失败，未推进状态：'+String(err&&err.message||err));
+      e.turn.fail('request-failed');teachExpStatus('技术失败');teachExpRender();
+    }
+  }finally{
+    if(TEACH_EXP&&TEACH_EXP.activeRequest===requestId){
+      TEACH_EXP.controller=null;teachExpRender();
+    }
+  }
+}
+function teachExpStart(){
+  if(typeof TeachingTurn==='undefined'){toast('教学实验模块未载入');return}
+  const c=teachExpChapter();
+  if(!c){toast('请先在书架勾选一章并打开该章节，再开始教学实验');return}
+  if(TEACH_EXP){
+    if(TEACH_EXP.controller)try{TEACH_EXP.controller.abort()}catch(e){}
+    TEACH_EXP.activeRequest=null;TEACH_EXP.turn.cancel();
+  }
+  const binding={turnId:teachExpId('turn'),requestId:teachExpId('req'),learningSessionId:CURS,courseKey:COURSE,chapterId:c.id,goal:'理解当前章节中的一个关键概念'};
+  const turn=TeachingTurn.createTurn(binding);turn.start();turn.showDiagnosis();
+  TEACH_EXP={turn,binding,chapter:c,history:[],activeRequest:null,controller:null,verificationTask:null};
+  $('teachExp').hidden=false;$('teachExpLog').innerHTML='';teachExpWrite('系统','已绑定当前学习节和章节。先回答一次诊断问题。');teachExpRender();
+  teachExpRequest('diagnose','请提出一次诊断问题，不要先讲完整答案。',function(protocol){
+    const question=protocol.checkPrompt||protocol.message;teachExpWrite('伙伴',protocol.message||question);if(protocol.checkPrompt&&protocol.message&&protocol.checkPrompt!==protocol.message)teachExpWrite('伙伴','诊断问题：'+protocol.checkPrompt);teachExpRender();
+  });
+}
+function teachExpAfterDiagnosis(answer){
+  const e=TEACH_EXP;e.turn.receiveDiagnosisAnswer(answer);teachExpWrite('我',answer);teachExpStatus('choosingAction');teachExpRender();
+  teachExpRequest('diagnose',answer,function(protocol){
+    if(protocol.action!=='explain'||!protocol.checkPrompt){e.turn.stop('missing-teaching-step');teachExpWrite('系统','模型没有提供一个可检查的单步教学，已安全停止。');teachExpRender();return}
+    e.turn.beginTeaching();
+    e.verificationTask=protocol.verificationTask||null;
+    teachExpWrite('伙伴',protocol.message||'');
+    teachExpWrite('伙伴','检查问题：'+protocol.checkPrompt);
+    e.turn.finishTeaching();teachExpRender();
+  },'explain');
+}
+function teachExpFinishVerification(answer,modelMessage){
+  const e=TEACH_EXP;const verified=TeachingTurn.verifyTask(e.verificationTask,answer);
+  if(modelMessage)teachExpWrite('伙伴',modelMessage);
+  if(verified.result==='correct'){
+    e.turn.applyVerifiedResult('correct');teachExpWrite('系统','程序确定性检查：正确。本教学回合完成。');teachExpRender();return;
+  }
+  if(verified.result==='incorrect'){
+    const after=e.turn.applyVerifiedResult('incorrect');
+    if(after.state==='repairing'){
+      teachExpWrite('系统','程序确定性检查：答案不正确。最多修复一次，并重复同一个检查点。');teachExpRender();
+      teachExpRequest('repair','请只修复刚才的检查点，不增加新知识点。',function(protocol){
+        if(protocol.action!=='repair'||(protocol.verificationTask&&JSON.stringify(protocol.verificationTask)!==JSON.stringify(e.verificationTask))){e.turn.stop('repair-protocol-invalid');teachExpWrite('系统','修复协议无法确认，已安全停止。');teachExpRender();return}
+        teachExpWrite('伙伴',protocol.message||'');teachExpWrite('伙伴','请重新回答原检查问题，不要改换题目。');e.turn.beginRepair();teachExpRender();
+      });
+    }else{
+      teachExpWrite('系统','程序确定性检查：答案仍不正确。修复机会已用完，本教学回合安全停止，不判定掌握。');teachExpRender();
+    }
+    return;
+  }
+  const after=e.turn.applyVerifiedResult('unknown');
+  if(after.state==='needs_clarification'){
+    teachExpWrite('系统','程序无法独立验证本次答案，结果为 unknown。请补充同一检查点的明确计算或步骤；不会自动判定掌握。');
+  }else{
+    teachExpWrite('系统','连续两次无法独立验证答案，本教学回合安全停止，不判定掌握。');
+  }
+  teachExpRender();
+}
+function teachExpSend(){
+  const e=TEACH_EXP,i=$('teachExpInput');if(!e||!i)return;const text=i.value.trim();if(!text)return;i.value='';
+  const s=e.turn.view().state;
+  if(s==='awaiting_diagnosis_answer'){teachExpAfterDiagnosis(text);return}
+  if(s==='awaiting_check_answer'){e.turn.receiveCheckAnswer(text);teachExpWrite('我',text);teachExpRequest('check',text,function(protocol){teachExpFinishVerification(text,protocol.message||'')});return}
+  if(s==='needs_clarification'){e.turn.continueAfterClarification();e.turn.receiveCheckAnswer(text);teachExpWrite('我',text);teachExpFinishVerification(text,'');return}
+  if(s==='awaiting_recheck_answer'){e.turn.receiveCheckAnswer(text);teachExpWrite('我',text);teachExpFinishVerification(text,'');return}
+  toast('当前教学回合不在等待回答状态');
+}
+function teachExpClose(){
+  if(TEACH_EXP){if(TEACH_EXP.controller)try{TEACH_EXP.controller.abort()}catch(e){};TEACH_EXP.turn.cancel();}
+  TEACH_EXP=null;const p=$('teachExp');if(p)p.hidden=true;
+}
+onId('teachExpOpen',teachExpStart);
+onId('teachExpClose',teachExpClose);
+onId('teachExpStop',function(){if(TEACH_EXP){
+  if(TEACH_EXP.controller)try{TEACH_EXP.controller.abort()}catch(e){}
+  TEACH_EXP.controller=null;TEACH_EXP.activeRequest=null;TEACH_EXP.turn.stop('user-stopped');
+  teachExpWrite('系统','本轮已停止，不写入掌握状态。');teachExpRender();
+}});
+onId('teachExpSend',teachExpSend);
 /* ---------- 课余 · 群聊 ----------
    原来的「自由问答」不再占一个课程标签，改成这里的多人闲聊室。
    消息单独存 gx.chat（不写 msgs.*，课堂 / 节 / 闪卡一律不受影响）；
@@ -4827,31 +4989,16 @@ function chatSys(k){
     +'不要直接输出数学样式的 Unicode 字母或上下标字符。';
 }
 async function chatOne(k,text,onChunk){
-  const usePx=proxyOn();
-  const key=$('key').value.trim(),base=$('base').value.trim();
-  if(!usePx&&(!key||!base))throw new Error('先到「设置」填接口地址和 API Key，或填课堂代理');
+  if(!proxyOn()&&(!$('key').value.trim()||!$('base').value.trim()))throw new Error('先到「设置」填接口地址和 API Key，或填课堂代理');
   const pack=[{role:'system',content:chatSys(k)}];
   /* 最近 18 条群里的话，每条带上说话人；刚发的那句已经在 GCHAT 末尾了 */
   GCHAT.slice(-18).forEach(function(m){
     const nm=m.r==='user'?meName():getP(m.w||members()[0]||who).n;
     pack.push({role:m.r==='user'?'user':'assistant',content:nm+'：'+m.c});
   });
-  const ep=usePx?PX.url.replace(/\/+$/,'')+'/api/chat':base.replace(/\/+$/,'')+'/chat/completions';
-  const hd=usePx?{'Content-Type':'application/json','X-Invite-Code':PX.invite}
-                :{'Content-Type':'application/json','Authorization':'Bearer '+key};
-  const bd=usePx?{model:PX_MODEL,base:PX_BASE,messages:pack,temperature:0.7,stream:true}
-                :{model:$('model').value.trim(),messages:pack,temperature:0.7,stream:true};
-  const r=await fetch(ep,{method:'POST',headers:hd,body:JSON.stringify(bd)});
-  if(!r.ok){let m=r.status+' '+r.statusText,j=null;try{j=await r.json()}catch(e){}
-    throw new Error(usePx?pxErr(r.status,j,m):m)}
-  const rd=r.body.getReader(),dc=new TextDecoder();let buf='',full='';
-  for(;;){const o=await rd.read();if(o.done)break;
-    buf+=dc.decode(o.value,{stream:true});const ls=buf.split('\n');buf=ls.pop();
-    for(const l of ls){if(!l.startsWith('data: '))continue;const p=l.slice(6).trim();if(p==='[DONE]')continue;
-      try{const j=JSON.parse(p);const dd=j.choices&&j.choices[0]&&j.choices[0].delta&&j.choices[0].delta.content;
-        if(dd){full+=dd;onChunk(full)}
-        if(j.usage){ST.i+=j.usage.prompt_tokens||0;ST.o+=j.usage.completion_tokens||0;LS.s('stats',ST)}
-      }catch(e){}}}
+  const full=await requestAI(pack,{temp:0.7,
+    onChunk:onChunk,
+    onUsage:function(usage){ST.i+=usage.prompt_tokens||0;ST.o+=usage.completion_tokens||0;LS.s('stats',ST)}});
   return full||'（没有返回内容）';
 }
 let CHATBUSY=false;

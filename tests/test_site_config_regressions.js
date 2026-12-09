@@ -4,12 +4,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM, VirtualConsole } = require('jsdom');
+const { inlineLocalScripts } = require('./site-html');
 const { IDBFactory } = require('fake-indexeddb');
 
 const root = path.join(__dirname, '..');
 const base = 'https://example.test/ai-study-buddy/';
-const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8')
-  .replace(/<script src="https:[^"]+"><\/script>/g, '');
+const html = inlineLocalScripts(fs.readFileSync(path.join(root, 'index.html'), 'utf8')
+  .replace(/<script src="https:[^"]+"><\/script>/g, ''));
 const config = (edition, enabledPacks = []) => ({ edition, enabledPacks, proxyBaseUrl: '' });
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 

@@ -8,10 +8,11 @@
 const fs = require('fs');
 const path = require('path');
 const { JSDOM, VirtualConsole } = require('jsdom');
+const { inlineLocalScripts } = require('./site-html');
 
 const ROOT = path.join(__dirname, '..');
-const HTML = () => fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
-  .replace(/<script src="https:[^"]+"><\/script>/g, '');
+const HTML = () => inlineLocalScripts(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
+  .replace(/<script src="https:[^"]+"><\/script>/g, ''));
 
 function installIDB(win) {
   const m = new Map();
