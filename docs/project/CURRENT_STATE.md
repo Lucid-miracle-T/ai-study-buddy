@@ -3,8 +3,8 @@
 ## 仓库状态
 
 - **记录日期**：2026-12-09
-- **当前分支**：`codex/v2-stage7`
-- **阶段 7 提交**：`9897067`（代码/测试）；文档提交见 `git log`
+- **当前分支**：`codex/v2-stage8`
+- **阶段 8 提交**：`3305cc5`（代码/测试）；文档提交见 `git log`
 - **工作区**：`hackathon-delivery/` 仍未跟踪，未混入阶段 5。
 - **仓库形态**：纯静态单页站点，主要入口是根目录 `index.html`，配置为 `site-config.json`，无 `package.json` 构建入口。
 
@@ -80,6 +80,16 @@
 - 移动端保持原 4 个底部 tab；首页在“上课”tab 内。360px 状态条浏览器测试无横向溢出。
 - 附带修正：档案向导旧选项按钮在 `PROFILE_DRAFT` 清空后仍可点击导致空引用；已加 guard，暴力点击测试通过。
 
+## V2 阶段 8（2026-12-09 完成）
+
+- 备份 `dataSchemaVersion` 升为 2，`formatVersion` 仍为 2；校验器接受 1 和 2，3+ 拒绝。版本 1 旧备份继续可读、可校验。
+- 版本 2 `counts` 新增 `profile` / `learningEvidence` / `reviewItems`；完整导出预览显示 V2 数量。
+- 失败关闭：`gxv2.evidence` >500、`gxv2.review` >200 或形状不符时按 damaged 处理，coverage 变 partial，不宣称完整。
+- 导出页明确“完整恢复运行时尚未实现”；`DATA_SAFETY.md` 记录恢复/origin 迁移边界。
+- 跨标签页：浏览器测试写入 `gxv2.review` 后 revision 变化、预览过期、不生成下载。
+- 部署：新增 `browser_deploy_v2.cjs`，在 `/sub/` 下验证 content/vendor/review 资源和首页/复习中心。
+- 文档：`docs/architecture/DATA_SAFETY.md`、D-018。
+
 ## 当前架构事实
 
 - 大部分页面、状态、提示词、渲染和事件逻辑仍集中在 `index.html`；阶段 2 抽出了 AI 传输和协议契约，阶段 3 加了档案与 `gxv2.*`，阶段 5 加了 `teaching-engine.js` 与知识点教学面板。
@@ -90,12 +100,13 @@
 - `tutor-protocol.js` 已进入 `teaching-engine.js` 和知识点教学面板，也仍被旧教学实验的测试覆盖。
 - `review-scheduler.js`、`review-model.js` 与 vendored `ts-fsrs` 已进入闪卡页“知识点复习”区；V1 闪卡/错题仍走 `gx.cards` + Leitner。
 - 学习首页在 `v-lesson` 顶部：`#homebar` 状态条 + `#homepanel` 可展开面板；不新增视图/导航，不新增持久化键。
+- 备份格式：`formatVersion` 2、`dataSchemaVersion` 2；V2 counts 含学习档案/学习证据/复习项；校验器兼容版本 1。
 - `teaching-turn.js` 仍是独立的最小教学回合实验，和新的 `teaching-engine.js` 不混用。
 - 首次档案向导在 jsdom 回归中默认跳过（`__AISTUDY_FORCE_PROFILE__` 打开）；真实浏览器必走。
 
 ## 测试与验证
 
-- 全量 jsdom 测试 **64/64 通过，用时 307.7 秒**。
+- 全量 jsdom 测试 **64/64 通过，用时 301.0 秒**。
 - 新增覆盖：学习档案五段向导、课程选择、保存、刷新后跳过、设置页修改、损坏档案重新走向导。
 - 知识模型：22 个节点、2 门课、10 道题、11 道诊断题；ID 唯一、前置存在、无环、拓扑序、外部前置、题目引用、诊断覆盖和课程匹配。
 - 教学引擎：数值/分数判分、符号判分注入、协议解析、动作选择、状态机、修复/澄清/脚手架上限、证据规范化和掌握阈值。
@@ -105,10 +116,12 @@
 - 复习 UI：闪卡页合并 V1 到期数、到期节点“去复习”、题库题直接出题、`source: "review"` 证据、FSRS 次数/到期更新。
 - 学习首页：状态条、展开面板、当前知识点/状态、最近证据、历史切节、继续知识点、去复习、档案向导旧选项 guard。
 - 内容校验：`node scripts/verify-content.mjs` 退出码 0；`tests/test_content_verify.js` 守输出。
-- 备份覆盖：完整导出包含 `gxv2.profile`、`gxv2.evidence`、`gxv2.review`；校验器接受合法复习项、拒绝坏版本/坏卡片/坏日期/超 200 条；未知 `gxv2.*` 只警告。
-- 真实浏览器：`browser_home.cjs`、`browser_teaching_engine.cjs`、`browser_review_center.cjs` 在 1280×900 通过；旧 `browser_teaching_turn.cjs`、`browser_full_data_export.cjs` 通过。
+- 备份版本：`test_backup_validator.js` 覆盖 version 1/2、V2 counts、缺失/错误 counts、version 3 拒绝；version 1 旧备份（含 V2 键）仍合法。
+- 备份覆盖：完整导出包含 `gxv2.profile`、`gxv2.evidence`、`gxv2.review`，`dataSchemaVersion` 2，counts 含学习档案/学习证据/复习项；超限/坏 V2 数据按 damaged 处理；跨标签页写 V2 会让预览过期。
+- 白名单审计：三个 V2 精确键在导出/校验器一致，无 `gxv2.*` 动态前缀。
+- 真实浏览器：`browser_home.cjs`、`browser_deploy_v2.cjs`、`browser_teaching_engine.cjs`、`browser_review_center.cjs` 在 1280×900 通过；旧 `browser_teaching_turn.cjs`、`browser_full_data_export.cjs` 通过。
 - 首页状态条在 360×800 浏览器测试中无横向溢出；知识点教学面板、复习中心和档案向导仍未逐项量窄屏。
-- 没有改 V1 数据键和现有备份格式；`gxv2.profile`、`gxv2.evidence`、`gxv2.review` 都是新增可选键，`dataSchemaVersion` 仍为 1。
+- 没有改 V1 数据键和现有备份格式结构；`gxv2.profile`、`gxv2.evidence`、`gxv2.review` 仍是新增可选键；`dataSchemaVersion` 升为 2，校验器兼容 1。
 
 ## 当前主要遗留问题
 
@@ -125,7 +138,10 @@
 11. nerdamer 懒加载路径尚未在真实浏览器中用符号题触发（当前 10 道题库没有符号题）；加载或化简失败会安全降级为 `ungraded`。
 12. 首页只汇总当前 V1 课程和当前 V2 课程；跨课程历史/跨课程复习尚未做；独立首页视图和移动导航改造也未做。
 13. 知识点教学面板、复习中心和档案向导的 360px 布局仍未逐项量；首页状态条已通过 360×800 无横向溢出断言。
+14. 完整恢复仍未实现；V2 备份目前只能导出、预览和校验，导出页与 `DATA_SAFETY.md` 已明确，但用户迁移设备仍缺少恢复路径。
+15. 部署子路径测试覆盖 V2 资源；真实静态托管/CDN 组合（缓存、MIME、压缩）尚未逐项验证。
+16. `gxv2.*` 目前只允许三个精确键；后续新增 V2 键必须同时升级 `dataSchemaVersion`、白名单、校验器和失败关闭测试。
 
 ## 下一步
 
-阶段 8：数据安全、备份和部署边界。把 V2 学习档案、知识状态和证据纳入现有完整导出与验证体系，明确静态托管和 origin 迁移边界；补白名单审计、版本化数据格式、失败关闭、跨标签页检测和部署根路径/子路径测试。
+阶段 9：受控扩展和长期维护。按试点证据扩展初中数学、大学数学其他章节或其他学科；建立学科适配层扩展、内容版本策略、迁移/回滚方案、维护文档与回归测试矩阵；扩展前先复盘试点完成率、复习效果、错误诊断质量和运营成本。
