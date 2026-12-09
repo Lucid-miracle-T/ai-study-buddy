@@ -85,6 +85,7 @@ function fakeStream(win) {
       installIDB(win);
       win.confirm = () => true;
       win.alert = () => {};
+      win.prompt = () => null;
       win.open = () => null;
       win.fetch = () => Promise.resolve(fakeStream(win));
       /* jsdom 没实现这两个，但真实浏览器都有；补上以免误报 */

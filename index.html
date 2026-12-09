@@ -1246,6 +1246,24 @@ body.mobile .gd-row button{margin-left:auto}
     <div id="stabs"></div>
     <!-- 上课 -->
     <section class="view on" id="v-lesson">
+      <div id="homebar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid var(--line2);background:var(--blue-bg);font-size:12px">
+        <span style="font-weight:600;color:var(--blue)">⌂ 学习首页</span>
+        <span id="hbResume" style="color:var(--tx2)">上次：—</span>
+        <span class="tag" id="hbNode">知识点：未载入</span>
+        <span class="tag" id="hbDue">复习到期 0</span>
+        <span class="sp"></span>
+        <button class="sm" id="homeOpen">学习首页</button>
+        <button class="sm pri" id="homeResume">继续上课</button>
+      </div>
+      <div id="homepanel" hidden style="margin:8px 10px 0;border:1px solid var(--blue-line);border-radius:10px;background:var(--blue-bg);padding:10px;max-height:55vh;overflow:auto">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <b>学习首页</b>
+          <span style="font-size:11.5px;color:var(--tx3)">继续上次学习 · 当前知识点 · 最近证据 · 历史记录</span>
+          <span class="sp"></span>
+          <button class="sm" id="homeClose">收起</button>
+        </div>
+        <div id="homeBody" style="margin-top:8px"></div>
+      </div>
       <div class="bar" id="lbar1">
         <button class="sm monly" id="mctrl" aria-expanded="false" aria-controls="lbar1">伙伴 · 模式 ▾</button>
         <button class="sm" id="lsetup" title="开课设置：伙伴、节奏、模式、章节都在一屏里选">⚙ 开课设置</button>
@@ -1988,7 +2006,7 @@ function profileRenderOptions(){
   [stageBox,gradeBox,subjectBox,courseBox,goalBox].forEach(function(box){
     Array.prototype.forEach.call(box.querySelectorAll('[data-pkind]'),function(btn){
       btn.onclick=function(){
-        if(btn.disabled)return;
+        if(btn.disabled||!PROFILE_DRAFT)return;
         const kind=btn.getAttribute('data-pkind'),id=btn.getAttribute('data-pid');
         if(kind==='stage'){
           PROFILE_DRAFT.stage=id;
@@ -2042,6 +2060,7 @@ function saveProfile(){
   closeProfileSetup();
   PROFILE_DRAFT=null;PROFILE_MODE='first';
   renderProfileCard();
+  if(typeof renderHome==='function')renderHome();
   toast(wasFirst?'学习档案已保存 · 开始今天的学习':'学习档案已更新');
   if(wasFirst&&!startedSess()&&LS.g('view','lesson')==='lesson')openLaunch();
 }
@@ -2878,6 +2897,7 @@ function switchSess(id){
   applySessWho();      /* 先换人再重绘：气泡上的伙伴名与系统提示词都得跟上这一节 */
   applySessCtx();      /* 章节勾选同理：换回这一节自己带的那几章 */
   reloadMsgs();renderSTabs();renderCards();renderBook();
+  if(typeof renderHome==='function')renderHome();
   settleBottom(900);
   /* 切节顺带报一下「这一节带了几章」：勾选现在按节分，不提醒容易以为教材丢了 */
   toast('已切到「'+sessLabel(id)+'」 · 伙伴 '+getP(who).n+' · 教材 '+(CTX.length?CTX.length+' 章':'未勾选'));
@@ -2894,6 +2914,7 @@ function newSess(silent){
   SESS.push({id:newSid(),t:Date.now(),title:'',who:who,ch:CTX.slice(),pace:PA});   /* 新节默认继承这位伙伴、这个节奏和这几章，想换就在向导里改 */
   CURS=SESS[SESS.length-1].id;saveSess();
   applySessWho();renderSTabs();reloadMsgs();renderCards();
+  if(typeof renderHome==='function')renderHome();
   if(!silent)toast('已开第 '+SESS.length+' 节 · 先选好伙伴和节奏再开始上课');
   /* 每一节开课前都先摆出这张整屏向导：选完点「开始上课 →」才进课堂，
      伙伴与节奏从那一刻起固定。放在函数里，所有新节入口都自动走这一步。 */
@@ -2956,6 +2977,7 @@ function goView(v){
   if(v==='book')try{renderBook()}catch(e){console.warn('[教材] 渲染失败',e)};
   if(v==='store')try{renderStore()}catch(e){console.warn('[书城] 渲染失败',e)};
   if(v==='set'){fillRq(false);renderRst();renderRout()}
+  if(v==='lesson'&&typeof renderHome==='function')renderHome();
 }
 document.querySelectorAll('.nv button').forEach(function(b){b.onclick=function(){goView(b.dataset.v)}});
 /* 当前这一节那条带子：点它是「回到上课页」，不是切换课程（切课/切节都在树里） */
@@ -5229,6 +5251,7 @@ function v2EndUI(label,message){
   v2Render();
   v2RenderPanel();
   if(typeof renderReviewCenter==='function')renderReviewCenter();
+  if(typeof renderHome==='function')renderHome();
 }
 
 function v2ShowQuestion(spec,label){
@@ -6401,6 +6424,208 @@ function v2ReviewNode(nodeId,mode){
   v2StartWith({source:mode==='review'?'review':'practice',nodeId:nodeId});
 }
 
+/* ---------- 学习首页 ----------
+   阶段 7：在“上课”页顶部提供“继续上次学习”状态条 + 可展开面板。
+   只读 gx.course / gx.sess.* / gx.msgs.* / gxv2.evidence / gxv2.review，
+   不新增持久化键；知识点内容只在打开首页时按需加载。 */
+let HOME_OPEN=false;
+function homeSessionInfo(){
+  const sess=sessOf(CURS);
+  const free=COURSE==='__free';
+  return {
+    course:COURSE,
+    courseName:free?'还没有学习记录':cname(COURSE),
+    sessionId:CURS,
+    index:free?-1:sessIdx(CURS),
+    label:free?'':sessLabel(CURS),
+    msgCount:curMsgs().length,
+    sessionCount:SESS.length,
+    started:free?false:startedSess(),
+    createdAt:sess&&sess.t?new Date(sess.t):null
+  };
+}
+function homeLatestNode(){
+  if(typeof V2_KNOWLEDGE==='undefined'||!V2_KNOWLEDGE)return null;
+  const courseId=v2CourseId();
+  const latest=evidenceItems().filter(function(record){
+    const e=record&&record.evidence;
+    if(!e||!e.knowledgeNodeId||TeachingEngine.isExternalNodeId(e.knowledgeNodeId))return false;
+    const node=V2_KNOWLEDGE.byId[e.knowledgeNodeId];
+    return !!(node&&node.course_id===courseId);
+  }).sort(function(a,b){
+    return (Date.parse(b.evidence.createdAt)||0)-(Date.parse(a.evidence.createdAt)||0);
+  })[0];
+  if(latest)return V2_KNOWLEDGE.byId[latest.evidence.knowledgeNodeId];
+  const store=readReviewStore();
+  const due=store&&typeof ReviewScheduler!=='undefined'
+    ?ReviewScheduler.dueItems(store.items,new Date()):[];
+  for(let i=0;i<due.length;i++){
+    const node=V2_KNOWLEDGE.byId[due[i].nodeId];
+    if(node&&node.course_id===courseId)return node;
+  }
+  return v2Nodes()[0]||null;
+}
+function homeNodeState(node){
+  if(!node||typeof ReviewModel==='undefined')return null;
+  const store=readReviewStore();
+  const item=store&&ReviewModel.reviewItemFor?ReviewModel.reviewItemFor(store.items,node.id):null;
+  return ReviewModel.knowledgeState(node,evidenceItems(),item,new Date());
+}
+function homeDueKnowledge(){
+  const store=readReviewStore();
+  if(!store||typeof ReviewScheduler==='undefined')return [];
+  return ReviewScheduler.dueItems(store.items,new Date()).filter(function(item){
+    return typeof V2_KNOWLEDGE!=='undefined'&&V2_KNOWLEDGE&&V2_KNOWLEDGE.byId[item.nodeId];
+  });
+}
+function homeCard(title,body,actions){
+  return '<div style="border:1px solid var(--line2);border-radius:8px;background:var(--bg);padding:8px;margin-bottom:8px">'
+    +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>'+esc(title)+'</b><span class="sp"></span>'+(actions||'')+'</div>'
+    +'<div style="font-size:12px;color:var(--tx2);margin-top:5px;line-height:1.7">'+body+'</div></div>';
+}
+function renderHome(){
+  const bar=$('homebar');if(!bar)return;
+  const info=homeSessionInfo();
+  const resume=$('hbResume');
+  if(resume)resume.textContent=info.course==='__free'
+    ?'上次：还没有学习记录'
+    :('上次：'+info.courseName+' · 第 '+Math.max(1,info.index+1)+' 节 · '+info.label
+      +(info.started?'':'（还没开课）'));
+  const node=homeLatestNode();
+  const state=node?homeNodeState(node):null;
+  const nodeEl=$('hbNode');
+  if(nodeEl)nodeEl.textContent=node?('知识点：'+node.name+(state?' · '+state.label:''))
+    :(typeof V2_KNOWLEDGE!=='undefined'&&V2_KNOWLEDGE?'知识点：暂无证据':'知识点：点开学习首页载入');
+  const due=homeDueKnowledge();
+  const v1Due=dueList();
+  const dueEl=$('hbDue');
+  if(dueEl)dueEl.textContent='复习到期 '+(due.length+v1Due.length)+(due.length?'（知识点 '+due.length+'）':'');
+  const btn=$('homeResume');
+  if(btn)btn.textContent=info.started?'继续上课':'开始上课 →';
+  if(HOME_OPEN)renderHomeBody();
+}
+function renderHomeBody(){
+  const body=$('homeBody');if(!body)return;
+  const info=homeSessionInfo();
+  const resumeBody=info.course==='__free'
+    ?'还没有学习记录。先到书架选一本教材，或点下面的“开始上课 →”。'
+    :('课程：'+esc(info.courseName)+' · 第 '+Math.max(1,info.index+1)+' 节 · '+esc(info.label)
+      +'<br>消息：'+info.msgCount+' 条 · 本课程共 '+info.sessionCount+' 节'
+      +'<br>状态：'+(info.started?'已开课':'未开课'));
+  const resumeActions=info.course==='__free'
+    ?'<button class="sm pri" id="homeResume2">开始上课 →</button>'
+    :('<button class="sm" id="homeNewSess">开新的一节</button>'
+      +'<button class="sm pri" id="homeResume2">'+(info.started?'回到课堂':'开始上课 →')+'</button>');
+
+  let knowBody='',knowActions='',knowNode=null;
+  if(typeof V2_KNOWLEDGE==='undefined'||!V2_KNOWLEDGE){
+    knowBody=V2_ERROR?('知识点内容载入失败：'+esc(V2_ERROR)):'知识点内容未载入。';
+    knowActions='<button class="sm pri" id="homeLoadKnow">载入知识点</button>';
+  }else{
+    knowNode=homeLatestNode();
+    if(!knowNode){
+      knowBody='当前课程没有可用知识点。';
+    }else{
+      const state=homeNodeState(knowNode);
+      const recent=state&&state.recent&&state.recent[0];
+      const last=recent?('最近：'+recent.evidence.result+' · '+String(recent.evidence.createdAt||'').slice(0,10)):'暂无证据';
+      const dueText=state&&state.due?' · 复习已到期':(state&&state.dueAt?' · 下次复习 '+String(state.dueAt).slice(0,10):'');
+      knowBody='知识点：'+esc(knowNode.id+' '+knowNode.name)
+        +'<br>状态：'+esc(state?state.label:'—')+' · '+esc(last)+dueText;
+      knowActions='<button class="sm" id="homeKnow">继续知识点</button>'
+        +(state&&state.due?'<button class="sm pri" id="homeKnowReview">去复习</button>':'');
+    }
+  }
+
+  const due=homeDueKnowledge();
+  const v1Due=dueList(),v1Wrong=v1Due.filter(function(c){return c.w}).length;
+  const store=readReviewStore();
+  const suggestion=(typeof ReviewModel!=='undefined'&&V2_KNOWLEDGE)
+    ?ReviewModel.nextSuggestion(
+      ReviewModel.courseStates(V2_KNOWLEDGE,v2CourseId(),evidenceItems(),store?store.items:[],new Date()),
+      due,v2Nodes())
+    :null;
+  const reviewBody='知识点到期：'+due.length+' 个；闪卡/错题到期：'+v1Due.length+' 条'
+    +(v1Wrong?'（错题 '+v1Wrong+' 条）':'')
+    +'<br>下一步建议：'+esc(suggestion?suggestion.text:'—');
+  const reviewActions='<button class="sm pri" id="homeGoReview">去复习</button>';
+
+  const recent=evidenceItems().slice().sort(function(a,b){
+    return (Date.parse(b.evidence.createdAt)||0)-(Date.parse(a.evidence.createdAt)||0);
+  }).slice(0,3);
+  let evBody='';
+  if(!recent.length)evBody='还没有学习证据。';
+  else recent.forEach(function(record){
+    const e=record.evidence;
+    const node=(typeof V2_KNOWLEDGE!=='undefined'&&V2_KNOWLEDGE&&V2_KNOWLEDGE.byId[e.knowledgeNodeId])||null;
+    evBody+='<div>'+esc(node?node.name:e.knowledgeNodeId)+' · '+esc(e.result)
+      +' · '+esc(String(e.createdAt||'').slice(0,10))+'</div>';
+  });
+
+  const history=SESS.slice().sort(function(a,b){return (b.t||0)-(a.t||0)}).slice(0,5);
+  let histBody='';
+  history.forEach(function(s){
+    const idx=sessIdx(s.id)+1;
+    const count=MS.filter(function(m){return sid(m)===s.id}).length;
+    const date=s.t?new Date(s.t).toLocaleDateString():'';
+    histBody+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:3px 0">'
+      +'<span>第 '+idx+' 节 · '+esc(sessLabel(s.id))+'</span>'
+      +'<span style="color:var(--tx3)">'+esc(date)+' · '+count+' 条</span>'
+      +'<span class="sp"></span>'
+      +(s.id===CURS?'<span class="tag">当前</span>':'<button class="sm" data-hsess="'+esc(s.id)+'">切到这一节</button>')
+      +'</div>';
+  });
+  if(!histBody)histBody='还没有学习节。';
+
+  body.innerHTML=homeCard('继续上次学习',resumeBody,resumeActions)
+    +homeCard('当前知识点',knowBody,knowActions)
+    +homeCard('复习安排',reviewBody,reviewActions)
+    +homeCard('最近证据',evBody,'')
+    +homeCard('历史学习记录',histBody,'');
+
+  const resume2=$('homeResume2');if(resume2)resume2.onclick=homeResume;
+  const newSessBtn=$('homeNewSess');if(newSessBtn)newSessBtn.onclick=function(){closeHome();newSess()};
+  const loadKnow=$('homeLoadKnow');if(loadKnow)loadKnow.onclick=function(){
+    loadV2Knowledge().then(function(){renderHome()},function(){renderHome()});
+  };
+  if(knowNode){
+    const knowBtn=$('homeKnow');
+    if(knowBtn)knowBtn.onclick=function(){closeHome();v2ReviewNode(knowNode.id,'practice')};
+    const knowReview=$('homeKnowReview');
+    if(knowReview)knowReview.onclick=function(){closeHome();v2ReviewNode(knowNode.id,'review')};
+  }
+  const goReview=$('homeGoReview');
+  if(goReview)goReview.onclick=function(){closeHome();goView('card')};
+  Array.prototype.forEach.call(body.querySelectorAll('[data-hsess]'),function(btn){
+    btn.onclick=function(){
+      const id=btn.getAttribute('data-hsess');
+      if(id&&id!==CURS)switchSess(id);
+      closeHome();
+      renderHome();
+    };
+  });
+}
+function openHome(){
+  HOME_OPEN=true;
+  const panel=$('homepanel');if(panel)panel.hidden=false;
+  renderHome();
+  if(typeof V2_KNOWLEDGE==='undefined'||!V2_KNOWLEDGE){
+    const body=$('homeBody');
+    if(body)body.innerHTML='<div style="font-size:12px;color:var(--tx3)">知识点内容载入中…</div>';
+    loadV2Knowledge().then(function(){renderHome()},function(){renderHome()});
+  }
+}
+function closeHome(){HOME_OPEN=false;const panel=$('homepanel');if(panel)panel.hidden=true}
+function toggleHome(){HOME_OPEN?closeHome():openHome()}
+function homeResume(){
+  if(!startedSess()){closeHome();openLaunch();return}
+  closeHome();goView('lesson');
+  if(typeof settleBottom==='function')settleBottom(900);
+}
+onId('homeOpen',toggleHome);
+onId('homeClose',closeHome);
+onId('homeResume',homeResume);
+
 /* ---------- 进度 ---------- */
 function renderProg(){
   const files={};CH.forEach(function(c){(files[c.file]=files[c.file]||[]).push(c)});
@@ -7247,6 +7472,7 @@ const siteReady=(async function(){
     }
   }catch(e2){ if(!err){err=e2;_errToast(e2&&(e2.message||e2))} }
   renderShell();
+  if(typeof renderHome==='function')renderHome();
   await videosReady;
 })();
 /* 公式库若是从备用源延迟加载成功的，加载完重画一遍，把之前裸着的 LaTeX 补上 */
