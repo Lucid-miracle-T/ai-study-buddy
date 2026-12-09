@@ -121,6 +121,22 @@
 - **约束**：模型出的答案键仍是已知风险，必须标注 `model-generated` 并优先题库；阶段 5 不把整轮对话写入 `gx.*`，刷新只保证已落库证据不丢；新增证据数据必须继续遵守 ROADMAP 的阶段 3–6 数据安全闸门。
 - **阶段 5 边界**：难度适配目前通过提示词和题目选择实现，程序判分与掌握阈值固定（6 次 / 0.6），不按难度分叉；符号判分的真实 nerdamer 加载路径尚未用符号题在浏览器中验证，失败按 `ungraded` 处理。
 
+### D-016 阶段 6 掌握状态与复习中心
+
+- **状态**：已确认（2026-12-09）
+- **决定**：
+  - **入口**：复习中心放在现有“闪卡”页顶部（`#kreview`），V1 闪卡/错题列表和“开始复习/只复习错题”原样保留；不新增导航项，不改 `gx.cards` 字段或 Leitner 含义。
+  - **ReviewItem**：新键 `gxv2.review`，`version: 1`，最多 200 条；每条绑定 `nodeId` / `courseId`，保存 FSRS card、`lastEvidenceId`、`lastSessionId` 和时间戳。
+  - **FSRS**：vendor `ts-fsrs 5.4.2`（MIT，UMD，72 KB）到 `vendor/`，保留许可证与 `THIRD_PARTY_NOTICES.md`；不走 CDN。
+  - **评级映射**：correct 且独立 → Good；correct 有提示/修复或 partial → Hard；incorrect → Again；`ungraded`、`voided`、诊断证据不更新。
+  - **同节去重**：同一学习节 30 分钟内的练习证据只更新 `lastEvidenceId`，不重复调用 FSRS；从复习中心显式发起的 `source: "review"` 证据可以打破去重。
+  - **KnowledgeState**：按证据实时计算，不单独落库。`procedure` 走 `unseen → learning → practicing → mastered → decaying`；`concept` 有证据只到 `qualitative`，本轮不自动判掌握。
+  - **复习流程**：从复习中心进入知识点面板的复习模式，跳过外部前置诊断，直接出检查题；题库优先，无题库时模型只生成 `check` 题；答完写 `source: "review"` 证据并更新 FSRS。
+  - **教材映射**：只做 `textbook_mapping` 与当前书架章节标题的只读匹配提示；找不到显示“未匹配”，不写 `PR`、不建映射。
+  - **数据安全**：`gxv2.review` 进入完整导出白名单和备份校验（version 1、≤200、FSRS 字段/日期校验）；`dataSchemaVersion` 仍为 1，不新增 counts 字段。
+- **原因**：ROADMAP 阶段 6 要求把章节进度、错题、闪卡和复习计划连接到知识点与证据；D-004/D-010 要求掌握只依据可追溯证据、复习用 ts-fsrs。先在同一页合并入口、保持 V1 数据含义不变，风险最低。
+- **约束 / 阶段 6 边界**：`concept` 定性自动掌握未实现；无题库节点复习仍需模型出题（答案键风险沿用阶段 5）；复习项上限 200，满时拒绝新写入；章节进度只是只读提示；360px 未逐项量。
+
 ## 被明确排除的方向
 
 - 当前阶段不引入微信小程序、收费会员、复杂商业化、社区或创意工坊。

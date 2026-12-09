@@ -58,6 +58,7 @@
 - **目标**：把章节进度、错题、闪卡和复习计划连接到知识点和学习证据。
 - **交付**：`KnowledgeState`、`LearningEvidence`、`ReviewItem` 的渐进式映射，复习中心先合并错题和闪卡的入口，不改变旧数据含义。
 - **验收**：用户能看到待复习内容、最近证据和下一步建议。掌握度更新有来源，不因一次模型回复自动标记掌握。
+- **状态**：已完成（2026-12-09）。`review-scheduler.js` + vendored `ts-fsrs 5.4.2`、`review-model.js`、闪卡页“知识点复习”区、`gxv2.review` 导出/校验；全量 jsdom 63/63 通过，浏览器复习中心通过。`concept` 定性自动掌握仍未实现（见 `CURRENT_STATE.md`）。
 
 ## 阶段 7：课堂与学习首页演进
 

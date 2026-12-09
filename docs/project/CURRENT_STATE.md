@@ -3,8 +3,8 @@
 ## 仓库状态
 
 - **记录日期**：2026-12-09
-- **当前分支**：`codex/v2-stage5`
-- **阶段 5 提交**：`4b16e82`（代码/测试）；文档提交见 `git log`
+- **当前分支**：`codex/v2-stage6`
+- **阶段 6 提交**：`484c9be`（代码/测试）；文档提交见 `git log`
 - **工作区**：`hackathon-delivery/` 仍未跟踪，未混入阶段 5。
 - **仓库形态**：纯静态单页站点，主要入口是根目录 `index.html`，配置为 `site-config.json`，无 `package.json` 构建入口。
 
@@ -57,45 +57,62 @@
 - 判分：题库优先；无题库时模型出题并标注 `model-generated`，程序校验/冻结；mcq / numeric / symbolic（nerdamer 2.1.0 懒加载 CDN + SRI）；判不了 `ungraded`，不计掌握。
 - 掌握：按证据实时计算，不单独持久化；procedure 最近 6 条可计分证据均分 ≥0.6；concept 阶段 5 只显示“待定性评定”。
 - 旧“教学实验”`teaching-turn.js` 与 V1 `ask()` 未改。
-- 提交：`4b16e82`（代码/测试）；阶段 5 文档随后提交。
+- 提交：`4b16e82`（代码/测试）、`699818f`（文档）。
+
+## V2 阶段 6（2026-12-09 完成）
+
+- 新增 `review-scheduler.js`：封装 vendored `ts-fsrs 5.4.2`（MIT），评级映射、FSRS 排期、卡片序列化、同节去重、到期列表。
+- 新增 `review-model.js`：从 `gxv2.evidence` 实时计算 `KnowledgeState`（unseen / learning / practicing / mastered / decaying / qualitative）、最近证据、下一步建议、只读教材映射提示。
+- 新增 `gxv2.review`：version 1，最多 200 条；每条绑定 `nodeId` / `courseId`，保存 FSRS card 与最近证据/会话。
+- 闪卡页新增“知识点复习”区：合并 V1 错题/闪卡到期入口；显示到期知识点、最近证据、下一步建议；V1 `gx.cards` 与 Leitner 不变。
+- 复习模式：跳过外部前置诊断，题库优先直接出检查题；无题库时模型只生成 `check` 题；证据 `source: "review"`，答完更新 FSRS。
+- 概念节点只显示“待定性”，不自动判掌握。
+- 数据安全：`gxv2.review` 进入导出白名单和备份校验；`dataSchemaVersion` 仍为 1，不新增 counts。
+- 第三方：`vendor/ts-fsrs-5.4.2.umd.js` + LICENSE + `THIRD_PARTY_NOTICES.md`。
 
 ## 当前架构事实
 
 - 大部分页面、状态、提示词、渲染和事件逻辑仍集中在 `index.html`；阶段 2 抽出了 AI 传输和协议契约，阶段 3 加了档案与 `gxv2.*`，阶段 5 加了 `teaching-engine.js` 与知识点教学面板。
 - V1 课程、消息、进度和偏好继续用 `gx.*`；教材在 IndexedDB `gxbook.ch`，网课在 `gxvid.vid`。
-- `gxv2.*` 目前有 `gxv2.profile` 和 `gxv2.evidence`；掌握按证据实时计算，复习项尚未实现。
+- `gxv2.*` 目前有 `gxv2.profile`、`gxv2.evidence`、`gxv2.review`；掌握按证据实时计算，复习项用 `ts-fsrs 5.4.2` 排期。
 - 知识体系是静态文件 `content/大学数学/` + `knowledge-model.js`，由 `index.html` 在 HTTP 下按需加载；普通课堂仍用 V1 教材/节。
-- 学习档案已有 `course`，但没有课程切换 UI；知识点教学面板读取档案课程，普通课堂仍不使用知识模型。
+- 学习档案已有 `course`，但没有课程切换 UI；知识点教学面板和复习中心读取档案课程，普通课堂仍不使用知识模型。
 - `tutor-protocol.js` 已进入 `teaching-engine.js` 和知识点教学面板，也仍被旧教学实验的测试覆盖。
+- `review-scheduler.js`、`review-model.js` 与 vendored `ts-fsrs` 已进入闪卡页“知识点复习”区；V1 闪卡/错题仍走 `gx.cards` + Leitner。
 - `teaching-turn.js` 仍是独立的最小教学回合实验，和新的 `teaching-engine.js` 不混用。
 - 首次档案向导在 jsdom 回归中默认跳过（`__AISTUDY_FORCE_PROFILE__` 打开）；真实浏览器必走。
 
 ## 测试与验证
 
-- 全量 jsdom 测试 **60/60 通过，用时 289.3 秒**。
+- 全量 jsdom 测试 **63/63 通过，用时 296.3 秒**。
 - 新增覆盖：学习档案五段向导、课程选择、保存、刷新后跳过、设置页修改、损坏档案重新走向导。
 - 知识模型：22 个节点、2 门课、10 道题、11 道诊断题；ID 唯一、前置存在、无环、拓扑序、外部前置、题目引用、诊断覆盖和课程匹配。
 - 教学引擎：数值/分数判分、符号判分注入、协议解析、动作选择、状态机、修复/澄清/脚手架上限、证据规范化和掌握阈值。
 - 知识点教学 UI：内容加载、前置诊断、证据落库、停止后释放回合。
+- 复习调度：FSRS 评级映射、首次排期、同节去重、显式复习打破去重、日期序列化、到期列表、上限规范化。
+- 复习状态：procedure 状态流转、decaying、concept 待定性、最近证据、下一步建议、只读教材映射。
+- 复习 UI：闪卡页合并 V1 到期数、到期节点“去复习”、题库题直接出题、`source: "review"` 证据、FSRS 次数/到期更新。
 - 内容校验：`node scripts/verify-content.mjs` 退出码 0；`tests/test_content_verify.js` 守输出。
-- 备份覆盖：完整导出包含 `gxv2.profile` 和 `gxv2.evidence`；校验器接受合法证据、拒绝版本/字段/节点不一致/超 500 条；未知 `gxv2.*` 只警告。
-- 真实浏览器：`browser_teaching_engine.cjs` 在 1280×900 通过；旧 `browser_teaching_turn.cjs`、`browser_full_data_export.cjs` 通过。
-- 没有改 V1 数据键和现有备份格式；`gxv2.profile`、`gxv2.evidence` 都是新增可选键，`dataSchemaVersion` 仍为 1。
-- 未在 360px 窄屏逐项量档案向导和新知识点教学面板；`.lh-*` 已有响应式规则，但还没有专项截图/尺寸数据。
+- 备份覆盖：完整导出包含 `gxv2.profile`、`gxv2.evidence`、`gxv2.review`；校验器接受合法复习项、拒绝坏版本/坏卡片/坏日期/超 200 条；未知 `gxv2.*` 只警告。
+- 真实浏览器：`browser_teaching_engine.cjs`、`browser_review_center.cjs` 在 1280×900 通过；旧 `browser_teaching_turn.cjs`、`browser_full_data_export.cjs` 通过。
+- 没有改 V1 数据键和现有备份格式；`gxv2.profile`、`gxv2.evidence`、`gxv2.review` 都是新增可选键，`dataSchemaVersion` 仍为 1。
+- 未在 360px 窄屏逐项量档案向导、知识点教学面板和复习中心；`.lh-*` 已有响应式规则，但还没有专项截图/尺寸数据。
 
 ## 当前主要遗留问题
 
-1. 模型为无题库节点生成的答案键可能出错；已标注 `model-generated` 并优先题库，但仍需阶段 6 用更多题库和抽检降低风险。
+1. 模型为无题库节点生成的答案键可能出错；已标注 `model-generated` 并优先题库，但仍需更多题库和抽检降低风险。
 2. 内容只有 22 个节点、10 道样例题、11 道诊断题；题库导入（gaoshuV3/LibreMath）还没做。
 3. 代理后端尚未实现：匿名令牌、每日额度、限流和付费包仍是后续阶段。
 4. 传输层没有重试/退避；超时固定 120 秒，未做可配置。
 5. 回合进行中刷新会丢失当前回合；已落库证据不丢，完整历史/恢复留给阶段 7。
-6. `concept` 节点的定性评定与复习中心尚未实现（阶段 6）；旧“教学实验”入口仍与新面板并存。
-7. 后续 `gxv2.*` 数据（掌握/复习）还需要决定备份 `dataSchemaVersion` 是否升级，并补导出白名单、回滚和版本兼容测试。
-8. 新知识点教学面板和 360px 窄屏尚未逐项量；`.lh-*` 已有响应式规则，但没有专项截图/尺寸数据。
-9. 难度目前只进入模型提示词和题目选择；程序判分与掌握阈值固定（D-010 的 6 次 / 0.6），不按难度分叉。
-10. nerdamer 懒加载路径尚未在真实浏览器中用符号题触发（当前 10 道题库没有符号题）；加载或化简失败会安全降级为 `ungraded`。
+6. `concept` 节点的定性自动掌握仍未实现；本轮只显示“待定性”；旧“教学实验”入口仍与新面板并存。
+7. 复习项上限 200，满时拒绝新写入；没有自动清理/归档策略。
+8. 教材章节进度只做标题匹配提示，不是稳定的 ID 关联；需要人工确认时仍未提供映射 UI。
+9. `ts-fsrs` 锁定 vendored 5.4.2；升级必须重跑 `tests/test_review_scheduler.js` 并保留 MIT 声明。
+10. 难度目前只进入模型提示词和题目选择；程序判分与掌握阈值固定（D-010 的 6 次 / 0.6），不按难度分叉。
+11. nerdamer 懒加载路径尚未在真实浏览器中用符号题触发（当前 10 道题库没有符号题）；加载或化简失败会安全降级为 `ungraded`。
+12. 新知识点教学面板、复习中心和 360px 窄屏尚未逐项量；`.lh-*` 已有响应式规则，但没有专项截图/尺寸数据。
 
 ## 下一步
 
-阶段 6：掌握状态与复习中心。把 `gxv2.evidence` 连接到章节进度、错题、闪卡和复习计划；实现 `KnowledgeState` / `ReviewItem` 的渐进式映射，先合并错题和闪卡入口，不改变旧数据含义。
+阶段 7：课堂与学习首页演进。把 V1 课堂、书架、学习历史和复习入口组合为“继续上次学习”的首页体验；保留现有教材和对话数据引用，补移动端可用的最小导航。阶段 6 的复习中心和知识点面板是它的主要入口。
