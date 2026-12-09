@@ -38,6 +38,10 @@ const validatorSource = fs.readFileSync(path.join(root, 'backup-validator.js'), 
 assert.ok(validatorSource.includes("'gxv2.profile'"), '备份校验器缺少 gxv2.profile');
 assert.ok(validatorSource.includes("'gxv2.evidence'"), '备份校验器缺少 gxv2.evidence');
 assert.ok(validatorSource.includes("'gxv2.review'"), '备份校验器缺少 gxv2.review');
+const exporterV2Keys = [...new Set([...exporter.matchAll(/'(gxv2\.[^']+)'/g)].map(match => match[1]))].sort();
+const validatorV2Keys = [...new Set([...validatorSource.matchAll(/'(gxv2\.[^']+)'/g)].map(match => match[1]))].sort();
+assert.deepEqual(exporterV2Keys, validatorV2Keys, '完整导出与校验器的 V2 精确键集合不一致');
+assert.ok(!prefixBlock.includes('gxv2.'), 'gxv2 目前只允许精确键，不允许动态前缀');
 
 for (const [name, prefix] of [
   ['msKey', 'msgs.'], ['prKey', 'prog.'], ['ctxKey', 'ctx.'], ['sessKey', 'sess.'],

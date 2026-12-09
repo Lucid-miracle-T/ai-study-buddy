@@ -544,7 +544,7 @@
     return new Map(rows.map(row => [row.key, row.value]));
   }
 
-  function recomputeCounts(data) {
+  function recomputeCounts(data, schemaVersion) {
     const local = data.localStorage ? localMap(data.localStorage) : null;
     const cards = local?.get('gx.cards') || [];
     const groups = local?.get('gx.chat.sessions') || [];
@@ -572,7 +572,7 @@
       const avatars = local.get('gx.avatars') || {};
       Object.values(avatars).forEach(value => { if (isImageData(value)) images.add(value); });
     }
-    return {
+    const counts = {
       books: data.bookChapters ? new Set(data.bookChapters.map(row => row.file)).size : null,
       chapters: data.bookChapters ? data.bookChapters.length : null,
       studySessions: local ? studySessions : null,
@@ -583,6 +583,19 @@
       videoCollections: data.videoCollections ? data.videoCollections.length : null,
       attachments: local ? images.size : null
     };
+    if (schemaVersion === 2) {
+      const profile = local ? local.get('gxv2.profile') : null;
+      const evidence = local ? local.get('gxv2.evidence') : null;
+      const review = local ? local.get('gxv2.review') : null;
+      counts.profile = local ? (profile ? 1 : 0) : null;
+      counts.learningEvidence = local
+        ? (evidence && Array.isArray(evidence.items) ? evidence.items.length : 0)
+        : null;
+      counts.reviewItems = local
+        ? (review && Array.isArray(review.items) ? review.items.length : 0)
+        : null;
+    }
+    return counts;
   }
 
   function validateReferences(data, coverage, result, attachments, limits) {
@@ -692,10 +705,10 @@
     });
   }
 
-  function buildInternal(sourceFormat, version, data, coverage, result, counts, included, omitted) {
+  function buildInternal(sourceFormat, version, data, coverage, result, counts, included, omitted, schemaVersion) {
     const attachments = { values: new Set(), total: 0 };
     validateReferences(data, coverage, result, attachments, result.limits);
-    const recalculated = recomputeCounts(data);
+    const recalculated = recomputeCounts(data, schemaVersion);
     if (counts) {
       for (const key of Object.keys(recalculated)) {
         if (counts[key] !== recalculated[key]) {
@@ -712,7 +725,7 @@
     result.internal = {
       sourceFormat,
       sourceFormatVersion: version,
-      dataSchemaVersion: sourceFormat === 'v2' ? 1 : null,
+      dataSchemaVersion: sourceFormat === 'v2' ? schemaVersion : null,
       coverage,
       included,
       omitted,
@@ -778,14 +791,16 @@
     result.credentialExclusions = conversion.credentialExclusions;
     return buildInternal('v1', 1, { localStorage }, coverage, result, null,
       { localStorage: true, bookChapters: false, videoCollections: false },
-      { bookChapters: 'v1Format', videoCollections: 'v1Format', originalDocuments: 'notPersisted', videoFiles: 'notPersisted' });
+      { bookChapters: 'v1Format', videoCollections: 'v1Format', originalDocuments: 'notPersisted', videoFiles: 'notPersisted' }, null);
   }
 
   async function parseV2(doc, result) {
     checkTopKeys(doc, new Set(['app', 'formatVersion', 'dataSchemaVersion', 'backupId', 'createdAt', 'coverage', 'data', 'integrity']), result);
     if (doc.app !== 'ai-study-buddy') result.errors.push(error('invalidApp', '$.app', '应用标识不匹配'));
     if (doc.formatVersion !== 2) result.errors.push(error('unsupportedVersion', '$.formatVersion', '只支持 V2 formatVersion 2'));
-    if (doc.dataSchemaVersion !== 1) result.errors.push(error('unsupportedDataSchemaVersion', '$.dataSchemaVersion', '只支持 dataSchemaVersion 1'));
+    if (doc.dataSchemaVersion !== 1 && doc.dataSchemaVersion !== 2) {
+      result.errors.push(error('unsupportedDataSchemaVersion', '$.dataSchemaVersion', '只支持 dataSchemaVersion 1 或 2'));
+    }
     if (typeof doc.backupId !== 'string' || !doc.backupId) result.errors.push(error('invalidBackupId', '$.backupId', 'backupId 无效'));
     if (typeof doc.createdAt !== 'string' || Number.isNaN(Date.parse(doc.createdAt))) {
       result.errors.push(error('invalidTimestamp', '$.createdAt', 'createdAt 无效'));
@@ -850,10 +865,17 @@
     }
     const counts = doc.integrity.counts;
     if (!jsonObject(counts)) result.errors.push(error('invalidCounts', '$.integrity.counts', 'counts 必须是对象'));
-    else for (const name of ['books', 'chapters', 'studySessions', 'messages', 'wrongAnswers', 'flashcards', 'groupChats', 'videoCollections', 'attachments']) {
-      const value = counts[name];
-      if (!(value === null || (Number.isInteger(value) && value >= 0))) {
-        result.errors.push(error('invalidCounts', '$.integrity.counts.' + name, '数量必须是非负整数或 null'));
+    else {
+      const countNames = ['books', 'chapters', 'studySessions', 'messages', 'wrongAnswers',
+        'flashcards', 'groupChats', 'videoCollections', 'attachments'];
+      if (doc.dataSchemaVersion === 2) {
+        countNames.push('profile', 'learningEvidence', 'reviewItems');
+      }
+      for (const name of countNames) {
+        const value = counts[name];
+        if (!(value === null || (Number.isInteger(value) && value >= 0))) {
+          result.errors.push(error('invalidCounts', '$.integrity.counts.' + name, '数量必须是非负整数或 null'));
+        }
       }
     }
     const manifest = {
@@ -886,7 +908,7 @@
       originalDocuments: 'notPersisted',
       videoFiles: 'notPersisted'
     };
-    return buildInternal('v2', 2, data, coverage, result, counts, included, omitted);
+    return buildInternal('v2', 2, data, coverage, result, counts, included, omitted, doc.dataSchemaVersion);
   }
 
   async function validateBackup(input, options = {}) {

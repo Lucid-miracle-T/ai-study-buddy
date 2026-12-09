@@ -22,6 +22,33 @@ const salt = '本地凭据保密';
 const messages = [{ r: 'user', c: '怎么求导？', s: 's01', img: image },
   { r: 'a', c: '你能描述一下切线吗？', s: 's01' }];
 const chat = [{ r: 'me', c: '群聊记录' }];
+const evidenceFixture = {
+  courseId: 'calculus_integral', nodeId: 'CAL-INT-01', answer: '甲',
+  question: {
+    questionId: 'Q-CAL-01', knowledgeNodeId: 'CAL-INT-01', type: 'mcq',
+    prompt: '题干', options: ['甲', '乙'], expectedAnswer: '甲', rubric: '',
+    difficulty: 1, sourceRefs: ['self-authored'], verification: 'deterministic'
+  },
+  evidence: {
+    evidenceId: 'ev-export', knowledgeNodeId: 'CAL-INT-01', questionId: 'Q-CAL-01',
+    result: 'correct', errorType: 'none', hintsUsed: 0, independent: true, attemptCount: 1,
+    confidence: null, responseTimeMs: null, source: 'practice', sessionId: 's01',
+    turnId: '', verifiedBy: 'deterministic', modelAssessment: null, voided: false,
+    createdAt: '2026-12-09T00:00:00.000Z'
+  }
+};
+const reviewFixture = {
+  nodeId: 'CAL-INT-01', courseId: 'calculus_integral',
+  card: {
+    due: '2026-12-10T00:00:00.000Z', stability: 2.3, difficulty: 2.1,
+    elapsed_days: 0, scheduled_days: 0, learning_steps: 1,
+    reps: 1, lapses: 0, state: 1, last_review: '2026-12-09T00:00:00.000Z'
+  },
+  lastEvidenceId: 'ev-export', lastSessionId: 's01',
+  lastRatedAt: '2026-12-09T00:00:00.000Z',
+  createdAt: '2026-12-09T00:00:00.000Z',
+  updatedAt: '2026-12-09T00:00:00.000Z'
+};
 const allowed = {
   'gx.course': course, 'gx.bkn': chapter, ['gx.bkn.' + course]: chapter,
   'gx.msgs': [{ r: 'user', c: '旧课堂' }], 'gx.msgs.__free': [{ r: 'user', c: '旧自由问答' }],
@@ -46,7 +73,9 @@ const allowed = {
     base: 'https://localhost/secret', extra: { connectionKey: 'nested-secret-marker' } },
   'gxv2.profile': { version: 1, id: 'lp-export', stage: 'university', grade: 'university_1',
     subject: 'math', course: 'calculus_integral', goal: 'sync', curriculum: 'university_math',
-    createdAt: '2026-12-09T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z' }
+    createdAt: '2026-12-09T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z' },
+  'gxv2.evidence': { version: 1, items: [evidenceFixture] },
+  'gxv2.review': { version: 1, items: [reviewFixture] }
 };
 const books = [
   { id: chapter, file: course, title: '一', txt: '第一节\n\n教材正文 🌱', level: 1 },
@@ -205,7 +234,7 @@ async function downloaded(page) {
   const output = JSON.parse(raw);
   assert.equal(output.app, 'ai-study-buddy');
   assert.equal(output.formatVersion, 2);
-  assert.equal(output.dataSchemaVersion, 1);
+  assert.equal(output.dataSchemaVersion, 2);
   assert.match(output.backupId, /^[\da-f-]{36}$/);
   assert.equal(event.suggestedFilename(), 'ai-study-buddy-' + output.backupId + '.json');
   assert.equal(new Date(output.createdAt).toISOString(), output.createdAt);
@@ -247,7 +276,8 @@ async function pathCase(browser, base) {
       Buffer.from(image.split(',')[1], 'base64'));
     assert.deepEqual(output.integrity.counts, {
       books: 2, chapters: 3, studySessions: 1, messages: 5, wrongAnswers: 1, flashcards: 1,
-      groupChats: 1, videoCollections: 1, attachments: 2
+      groupChats: 1, videoCollections: 1, attachments: 2,
+      profile: 1, learningEvidence: 1, reviewItems: 1
     });
     assert.deepEqual(output.coverage.localStorage,
       { status: 'complete', skippedKeys: 2, unknownKeys: ['gx.…sgs.', 'gx.…nown'], credentialKeys: 2, damagedRecords: 0 });
@@ -314,17 +344,19 @@ async function damagedAndLarge(browser) {
     await page.evaluate(() => {
       localStorage.setItem('gx.stats', '{损坏');
       localStorage.setItem('gx.cards', '{"invalid":true}');
+      localStorage.setItem('gxv2.evidence', JSON.stringify({ version: 2, items: [] }));
+      localStorage.setItem('gxv2.review', JSON.stringify({ version: 1, items: Array.from({ length: 201 }, () => ({})) }));
     });
     const before = await rawSnapshot(page);
     await page.locator(controls.start).click();
     await expectStatus(page, /部分数据未能读取/);
-    assert.match(await page.locator(controls.omissions).innerText(), /跳过 2 条损坏/);
+    assert.match(await page.locator(controls.omissions).innerText(), /跳过 4 条损坏/);
     const { output, raw } = await downloaded(page);
     assert.ok(Buffer.byteLength(raw) > 2 * 1024 * 1024);
     assert.deepEqual(output.data.bookChapters, records);
     assert.deepEqual(output.data.localStorage, [{ key: 'gx.msgs.__free', value: messages }]);
     assert.equal(output.coverage.bookChapters.damagedRecords, 2);
-    assert.equal(output.coverage.localStorage.damagedRecords, 2);
+    assert.equal(output.coverage.localStorage.damagedRecords, 4);
     assert.deepEqual(await rawSnapshot(page), before);
     assert.deepEqual(errors, []);
   } finally {
@@ -454,6 +486,12 @@ async function consistencyExpiry(browser) {
     await seed(page, { 'gx.pref': 'before preview' }, [], []);
     await page.locator(controls.start).click();
     await expectStatus(page, /请核对数量/);
+    const v2Sync = await second.evaluate(() => {
+      const before = GX_SYNC.snapshot().revision;
+      LS2.s('review', { version: 1, items: [] });
+      return { before: before, after: GX_SYNC.snapshot().revision };
+    });
+    assert.notEqual(v2Sync.before, v2Sync.after);
     await second.evaluate(async () => {
       LS.s('pref', 'changed in another tab');
       await IDB.addMissingFiles([{ file: '并发教材.md', chapters: [{

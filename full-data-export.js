@@ -110,11 +110,13 @@
     }
     if (key === 'gxv2.evidence') {
       return value === null
-        || (isRecord(value) && value.version === 1 && Array.isArray(value.items));
+        || (isRecord(value) && value.version === 1 && Array.isArray(value.items)
+          && value.items.length <= 500);
     }
     if (key === 'gxv2.review') {
       return value === null
-        || (isRecord(value) && value.version === 1 && Array.isArray(value.items));
+        || (isRecord(value) && value.version === 1 && Array.isArray(value.items)
+          && value.items.length <= 200);
     }
     return true;
   }
@@ -328,7 +330,10 @@
       flashcards: undefined,
       groupChats: undefined,
       videoCollections: data.videoCollections?.length,
-      attachments: undefined
+      attachments: undefined,
+      profile: undefined,
+      learningEvidence: undefined,
+      reviewItems: undefined
     };
     if (data.localStorage) {
       const local = new Map(data.localStorage.map(row => [row.key, row.value]));
@@ -360,9 +365,15 @@
         messages += legacyChat.length;
       }
       for (const message of legacyChat) if (isImage(message.img)) images.add(message.img);
+      const profile = local.get('gxv2.profile');
+      const evidence = local.get('gxv2.evidence');
+      const review = local.get('gxv2.review');
       Object.assign(counts, {
         studySessions, messages, wrongAnswers, flashcards: cards.length - wrongAnswers,
-        groupChats: groupIds.size || (legacyChat.length ? 1 : 0), attachments: images.size
+        groupChats: groupIds.size || (legacyChat.length ? 1 : 0), attachments: images.size,
+        profile: profile ? 1 : 0,
+        learningEvidence: evidence && Array.isArray(evidence.items) ? evidence.items.length : 0,
+        reviewItems: review && Array.isArray(review.items) ? review.items.length : 0
       });
     }
     return Object.fromEntries(Object.entries(counts).map(([name, count]) => [name, count ?? null]));
@@ -422,7 +433,7 @@
     const dataJson = canonicalJson(snapshot.data);
     const dataHash = await sha256Canonical(snapshot.data);
     const metadata = {
-      app: 'ai-study-buddy', formatVersion: 2, dataSchemaVersion: 1,
+      app: 'ai-study-buddy', formatVersion: 2, dataSchemaVersion: 2,
       backupId: crypto.randomUUID(), createdAt: new Date().toISOString(), coverage: snapshot.coverage
     };
     const manifest = { ...metadata, counts: snapshot.counts, dataHash,
@@ -438,7 +449,8 @@
   const labels = {
     books: '教材', chapters: '章节', studySessions: '学习节', messages: '消息',
     wrongAnswers: '错题', flashcards: '闪卡', groupChats: '群聊',
-    videoCollections: '网课合集', attachments: '附件'
+    videoCollections: '网课合集', attachments: '附件',
+    profile: '学习档案', learningEvidence: '学习证据', reviewItems: '复习项'
   };
   const reasons = {
     databaseMissing: '原数据库不存在', storeMissing: '原数据表不存在',
@@ -472,7 +484,8 @@
       .map(([key, value]) => labels[key] + '：' + (value === null ? '未读取' : value)));
     const notes = [
       '原始 PDF/EPUB 未持久化，无法恢复。文件只含已保存的解析正文，亦不含视频源文件。',
-      '排除 API Key、邀请码、代理和连接凭证。只能检查已知字段和部分可疑内容，无法识别自由文本或图片里的所有凭证。'
+      '排除 API Key、邀请码、代理和连接凭证。只能检查已知字段和部分可疑内容，无法识别自由文本或图片里的所有凭证。',
+      '当前完整导出只提供导出与校验；完整恢复运行时尚未实现，恢复开发仍需验证器和隔离实验。'
     ];
     for (const [source, label] of Object.entries(sourceLabels)) {
       const item = coverage[source];

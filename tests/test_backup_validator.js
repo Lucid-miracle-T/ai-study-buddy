@@ -88,16 +88,16 @@ function fixtureData() {
   };
 }
 
-async function makeV2(data = fixtureData(), overrides = {}) {
+async function makeV2(data = fixtureData(), overrides = {}, schemaVersion = 1) {
   const meta = {
     app: 'ai-study-buddy',
     formatVersion: 2,
-    dataSchemaVersion: 1,
+    dataSchemaVersion: schemaVersion,
     backupId: '00000000-0000-4000-8000-000000000001',
     createdAt: '2026-11-29T00:00:00.000Z',
     coverage: coverage()
   };
-  const counts = validator.recomputeCounts(data);
+  const counts = validator.recomputeCounts(data, schemaVersion);
   const dataHash = await validator.hashCanonical(data);
   const manifest = {
     ...meta,
@@ -151,6 +151,29 @@ async function rehash(doc) {
     flashcards: 1, groupChats: 1, videoCollections: 1, attachments: 2
   });
   assert.equal(JSON.stringify(validDoc), before);
+
+  const v2Doc = await makeV2(fixtureData(), {}, 2);
+  const v2Result = await validator.validateBackup(v2Doc);
+  assert.equal(v2Result.ok, true);
+  assert.equal(v2Result.internal.dataSchemaVersion, 2);
+  assert.deepEqual(v2Result.internal.counts, {
+    books: 1, chapters: 1, studySessions: 1, messages: 3, wrongAnswers: 1,
+    flashcards: 1, groupChats: 1, videoCollections: 1, attachments: 2,
+    profile: 1, learningEvidence: 1, reviewItems: 1
+  });
+
+  const missingV2Counts = await makeV2(fixtureData(), {}, 2);
+  delete missingV2Counts.integrity.counts.learningEvidence;
+  await rehash(missingV2Counts);
+  await expectError(missingV2Counts, 'invalidCounts');
+
+  const wrongV2Counts = await makeV2(fixtureData(), {}, 2);
+  wrongV2Counts.integrity.counts.reviewItems = 2;
+  await rehash(wrongV2Counts);
+  await expectError(wrongV2Counts, 'countsMismatch');
+
+  const futureSchema = await makeV2(fixtureData(), {}, 3);
+  await expectError(futureSchema, 'unsupportedDataSchemaVersion');
 
   const keyOrderA = await validator.hashCanonical({ z: { b: 2, a: 1 }, a: 3 });
   const keyOrderB = await validator.hashCanonical({ a: 3, z: { a: 1, b: 2 } });
