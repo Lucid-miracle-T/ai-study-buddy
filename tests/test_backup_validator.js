@@ -62,6 +62,21 @@ function fixtureData() {
             modelAssessment: null, voided: false, createdAt: '2026-12-09T00:00:00.000Z'
           }
         }]
+      } },
+      { key: 'gxv2.review', value: {
+        version: 1,
+        items: [{
+          nodeId: 'CAL-INT-01', courseId: 'calculus_integral',
+          card: {
+            due: '2026-12-10T00:00:00.000Z', stability: 2.3, difficulty: 2.1,
+            elapsed_days: 0, scheduled_days: 0, learning_steps: 1,
+            reps: 1, lapses: 0, state: 1, last_review: '2026-12-09T00:00:00.000Z'
+          },
+          lastEvidenceId: 'ev-1', lastSessionId: 's1',
+          lastRatedAt: '2026-12-09T00:00:00.000Z',
+          createdAt: '2026-12-09T00:00:00.000Z',
+          updatedAt: '2026-12-09T00:00:00.000Z'
+        }]
       } }
     ],
     bookChapters: [
@@ -254,6 +269,29 @@ async function rehash(doc) {
     () => JSON.parse(JSON.stringify(sampleEvidence)));
   await rehash(tooMuchEvidence);
   await expectError(tooMuchEvidence, 'sizeLimit');
+
+  const badReviewVersion = await makeV2(fixtureData());
+  badReviewVersion.data.localStorage.find(row => row.key === 'gxv2.review').value.version = 2;
+  await rehash(badReviewVersion);
+  await expectError(badReviewVersion, 'invalidReviewVersion');
+
+  const badReviewCard = await makeV2(fixtureData());
+  badReviewCard.data.localStorage.find(row => row.key === 'gxv2.review').value.items[0].card.state = 9;
+  await rehash(badReviewCard);
+  await expectError(badReviewCard, 'invalidReviewItem');
+
+  const badReviewDate = await makeV2(fixtureData());
+  badReviewDate.data.localStorage.find(row => row.key === 'gxv2.review').value.items[0].card.due = 'not-a-date';
+  await rehash(badReviewDate);
+  await expectError(badReviewDate, 'invalidReviewItem');
+
+  const tooMuchReview = await makeV2(fixtureData());
+  const reviewRow = tooMuchReview.data.localStorage.find(row => row.key === 'gxv2.review');
+  const sampleReview = reviewRow.value.items[0];
+  reviewRow.value.items = Array.from({ length: 201 },
+    () => JSON.parse(JSON.stringify(sampleReview)));
+  await rehash(tooMuchReview);
+  await expectError(tooMuchReview, 'sizeLimit');
 
   const unknownV2 = await makeV2(fixtureData());
   unknownV2.data.localStorage.push({ key: 'gxv2.future', value: { x: 1 } });

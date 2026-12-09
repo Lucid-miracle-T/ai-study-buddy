@@ -381,6 +381,7 @@
       view,
       isTerminal: terminal,
       start() { action = 'diagnose'; return set('diagnosing', 'idle'); },
+      startCheck() { action = 'check'; return set('awaiting_check_answer', 'idle'); },
       showDiagnosisQuestion() { action = 'diagnose'; return set('awaiting_diagnosis_answer', 'diagnosing'); },
       receiveDiagnosisAnswer(answer) {
         ensure('awaiting_diagnosis_answer');

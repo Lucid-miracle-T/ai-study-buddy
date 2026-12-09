@@ -226,6 +226,13 @@ test('正确回答走完整回合并锁定终态', () => {
   assert.throws(() => turn.showDiagnosisQuestion(), /已结束/);
 });
 
+test('复习模式可以直接从检查题开始', () => {
+  const turn = E.createTurn(binding());
+  assert.equal(turn.startCheck().state, 'awaiting_check_answer');
+  assert.equal(turn.receiveCheckAnswer('A').state, 'checking');
+  assert.equal(turn.applyGradedResult('correct').state, 'completed');
+});
+
 test('错误只给一次修复，仍错则停止', () => {
   const turn = E.createTurn(binding());
   turn.start(); turn.showDiagnosisQuestion(); turn.receiveDiagnosisAnswer('x');

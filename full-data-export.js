@@ -11,7 +11,7 @@
     'gx.qden', 'gx.act', 'gx.sendkey', 'gx.fsz', 'gx.syma', 'gx.symt', 'gx.tts',
     'gx.ttsrate', 'gx.theme', 'gx.stats', 'gx.view', 'gx.guide.seen', 'gx.hasbook',
     'gx.wfilter', 'gx.cfg',
-    'gxv2.profile', 'gxv2.evidence'
+    'gxv2.profile', 'gxv2.evidence', 'gxv2.review'
   ]);
   const prefixes = ['gx.bkn.', 'gx.msgs.', 'gx.prog.', 'gx.ctx.', 'gx.csel.',
     'gx.sess.', 'gx.cur.', 'gx.chat.log.'];
@@ -109,6 +109,10 @@
       return value === null || isRecord(value);
     }
     if (key === 'gxv2.evidence') {
+      return value === null
+        || (isRecord(value) && value.version === 1 && Array.isArray(value.items));
+    }
+    if (key === 'gxv2.review') {
       return value === null
         || (isRecord(value) && value.version === 1 && Array.isArray(value.items));
     }

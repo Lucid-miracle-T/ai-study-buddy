@@ -13,7 +13,7 @@
     'gx.pace', 'gx.qden', 'gx.act', 'gx.sendkey', 'gx.fsz', 'gx.syma', 'gx.symt',
     'gx.tts', 'gx.ttsrate', 'gx.theme', 'gx.stats', 'gx.view', 'gx.guide.seen',
     'gx.hasbook', 'gx.wfilter', 'gx.cfg',
-    'gxv2.profile', 'gxv2.evidence'
+    'gxv2.profile', 'gxv2.evidence', 'gxv2.review'
   ]);
   const PREFIXES = [
     'gx.bkn.', 'gx.msgs.', 'gx.prog.', 'gx.ctx.', 'gx.csel.',
@@ -36,6 +36,7 @@
   const EVIDENCE_VERIFIED_BY = new Set(['deterministic', 'model', 'none']);
   const QUESTION_TYPES = new Set(['mcq', 'numeric', 'symbolic', 'free_response']);
   const EVIDENCE_LIMIT = 500;
+  const REVIEW_LIMIT = 200;
   const DEFAULT_LIMITS = {
     maxJsonBytes: 50 * 1024 * 1024,
     maxAttachmentBytes: 8 * 1024 * 1024,
@@ -298,6 +299,71 @@
     });
   }
 
+  function validateReviewStore(value, path, result) {
+    if (!isPlainObject(value)) {
+      result.errors.push(error('invalidReviewStore', path, '复习计划必须是 JSON 对象'));
+      return;
+    }
+    if (value.version !== 1) {
+      result.errors.push(error('invalidReviewVersion', path + '.version', '复习计划只支持 version 1'));
+    }
+    if (!Array.isArray(value.items)) {
+      result.errors.push(error('invalidReviewItems', path + '.items', '复习计划 items 必须是数组'));
+      return;
+    }
+    if (value.items.length > REVIEW_LIMIT) {
+      result.errors.push(error('sizeLimit', path + '.items', '复习项超过 ' + REVIEW_LIMIT + ' 条'));
+    }
+    function isoField(source, itemPath, name) {
+      if (typeof source[name] !== 'string' || !source[name].trim()
+        || Number.isNaN(Date.parse(source[name]))) {
+        result.errors.push(error('invalidReviewItem', itemPath + '.' + name, name + ' 必须是 ISO 日期字符串'));
+      }
+    }
+    function numberField(source, itemPath, name, min, max) {
+      if (!Number.isFinite(source[name]) || source[name] < min
+        || (max !== undefined && source[name] > max)) {
+        result.errors.push(error('invalidReviewItem', itemPath + '.' + name, name + ' 数值非法'));
+      }
+    }
+    value.items.forEach((item, index) => {
+      const itemPath = path + '.items[' + index + ']';
+      if (!isPlainObject(item)) {
+        result.errors.push(error('invalidReviewItem', itemPath, '复习项必须是对象'));
+        return;
+      }
+      if (typeof item.nodeId !== 'string' || !item.nodeId.trim()) {
+        result.errors.push(error('invalidReviewItem', itemPath + '.nodeId', '复习项缺少 nodeId'));
+      }
+      if (typeof item.courseId !== 'string' || !item.courseId.trim()) {
+        result.errors.push(error('invalidReviewItem', itemPath + '.courseId', '复习项缺少 courseId'));
+      }
+      if (!isPlainObject(item.card)) {
+        result.errors.push(error('invalidReviewItem', itemPath + '.card', '复习项缺少 FSRS card'));
+        return;
+      }
+      isoField(item.card, itemPath + '.card', 'due');
+      ['stability', 'difficulty', 'elapsed_days', 'scheduled_days', 'learning_steps']
+        .forEach(name => numberField(item.card, itemPath + '.card', name, 0));
+      ['reps', 'lapses'].forEach(name => numberField(item.card, itemPath + '.card', name, 0));
+      if (!Number.isInteger(item.card.state) || item.card.state < 0 || item.card.state > 3) {
+        result.errors.push(error('invalidReviewItem', itemPath + '.card.state', 'FSRS state 必须是 0–3'));
+      }
+      if (item.card.last_review !== null && item.card.last_review !== undefined) {
+        isoField(item.card, itemPath + '.card', 'last_review');
+      }
+      if (typeof item.lastEvidenceId !== 'string') {
+        result.errors.push(error('invalidReviewItem', itemPath + '.lastEvidenceId', 'lastEvidenceId 必须是字符串'));
+      }
+      if (typeof item.lastSessionId !== 'string') {
+        result.errors.push(error('invalidReviewItem', itemPath + '.lastSessionId', 'lastSessionId 必须是字符串'));
+      }
+      isoField(item, itemPath, 'lastRatedAt');
+      isoField(item, itemPath, 'createdAt');
+      isoField(item, itemPath, 'updatedAt');
+    });
+  }
+
   function validateValueShape(key, value, path, result) {
     if ((key === 'gx.msgs' || key.startsWith('gx.msgs.') || key === 'gx.chat'
       || key.startsWith('gx.chat.log.') || key === 'gx.cards') &&
@@ -333,6 +399,9 @@
     }
     if (key === 'gxv2.evidence' && value !== null) {
       validateEvidenceStore(value, path, result);
+    }
+    if (key === 'gxv2.review' && value !== null) {
+      validateReviewStore(value, path, result);
     }
   }
 

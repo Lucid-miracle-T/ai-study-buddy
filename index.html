@@ -1479,6 +1479,7 @@ body.mobile .gd-row button{margin-left:auto}
       <div class="bar" style="background:#faf9f6;font-size:11.5px;color:var(--tx3)">
         批改模式里伙伴标出的错点会<b>自动进错题本</b>，隔天再考；复习时点「忘了」也会就地转成错题。连对三次就从错题本毕业，不再占复习队列。
       </div>
+      <div id="kreview" style="margin:8px 10px 0;border:1px solid var(--blue-line);border-radius:10px;background:var(--blue-bg);padding:10px"></div>
       <div id="cards"><div class="cbox" id="car"></div><div class="clist" id="clist" style="max-width:560px;margin:24px auto 0"></div></div>
     </section>
 
@@ -1791,6 +1792,9 @@ body.mobile .gd-row button{margin-left:auto}
 <script src="teaching-turn.js"></script>
 <script src="knowledge-model.js"></script>
 <script src="teaching-engine.js"></script>
+<script src="vendor/ts-fsrs-5.4.2.umd.js"></script>
+<script src="review-scheduler.js"></script>
+<script src="review-model.js"></script>
 <script>
 const P='gx.';
 /* ---------- cross-tab write coordination ----------
@@ -4981,10 +4985,11 @@ onId('teachExpSend',teachExpSend);
    传输层和知识模型，证据写入 gxv2.evidence，对话不写入 gx.*。 */
 const V2_CONTENT_ROOT='content/大学数学/';
 const V2_EVIDENCE_KEY='evidence';
+const V2_REVIEW_KEY='review';
 let V2_KNOWLEDGE=null, V2_LOADING=null, V2_ERROR='';
 let TEACH_NODE=null;
 let NERDAMER_LOADING=null;
-let EVIDENCE_WARNED=false;
+let EVIDENCE_WARNED=false, REVIEW_WARNED=false, KREVIEW_LOADING=false;
 
 function v2Id(prefix){return prefix+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8)}
 
@@ -5052,6 +5057,65 @@ function writeEvidence(record){
     toast('学习证据写入失败，本轮结果未保存');return false;
   }
   return true;
+}
+
+function readReviewStore(){
+  const raw=LS2.g(V2_REVIEW_KEY,null);
+  if(typeof ReviewScheduler==='undefined'){
+    if(!REVIEW_WARNED){REVIEW_WARNED=true;toast('复习调度模块未载入，复习计划未读取')}
+    return null;
+  }
+  if(raw==null)return {version:ReviewScheduler.STORE_VERSION,items:[]};
+  const normalized=ReviewScheduler.normalizeStore(raw);
+  if(!normalized.valid){
+    if(!REVIEW_WARNED){REVIEW_WARNED=true;toast('复习计划格式无法识别，原数据未覆盖')}
+    return null;
+  }
+  if(normalized.dropped&&!REVIEW_WARNED){
+    REVIEW_WARNED=true;toast('有 '+normalized.dropped+' 个复习项损坏，已跳过');
+  }
+  return normalized.store;
+}
+function writeReviewStore(store){
+  if(!LS2.s(V2_REVIEW_KEY,store)){toast('复习计划写入失败，本轮复习未排期');return false}
+  return true;
+}
+function syncReviewForEvidence(record){
+  if(!record||!record.evidence)return;
+  if(record.evidence.source!=='practice'&&record.evidence.source!=='review')return;
+  if(typeof ReviewScheduler==='undefined'||!ReviewScheduler.available())return;
+  if(TeachingEngine.isExternalNodeId(record.nodeId))return;
+  const store=readReviewStore();
+  if(!store)return;
+  const index=store.items.findIndex(function(item){return item.nodeId===record.nodeId});
+  const existing=index>=0?store.items[index]:null;
+  let result;
+  try{
+    result=ReviewScheduler.applyEvidence(existing,{
+      courseId:record.courseId,nodeId:record.nodeId,evidence:record.evidence,
+      allowSameSession:record.evidence.source==='review'
+    },new Date());
+  }catch(error){
+    toast('复习排期失败：'+String(error&&error.message||error));return;
+  }
+  if(!result.item)return;
+  if(!result.changed){
+    if(existing){
+      const next=store.items.slice();next[index]=result.item;
+      writeReviewStore({version:ReviewScheduler.STORE_VERSION,items:next});
+    }
+    return;
+  }
+  let items;
+  if(existing){
+    items=store.items.slice();items[index]=result.item;
+  }else{
+    if(store.items.length>=ReviewScheduler.STORE_LIMIT){
+      toast('复习项已满 '+ReviewScheduler.STORE_LIMIT+' 个，先清理再继续');return;
+    }
+    items=store.items.concat([result.item]);
+  }
+  writeReviewStore({version:ReviewScheduler.STORE_VERSION,items:items});
 }
 
 function v2Mastery(node,items){
@@ -5164,6 +5228,7 @@ function v2EndUI(label,message){
   TEACH_NODE=null;
   v2Render();
   v2RenderPanel();
+  if(typeof renderReviewCenter==='function')renderReviewCenter();
 }
 
 function v2ShowQuestion(spec,label){
@@ -5218,7 +5283,9 @@ function v2Packet(action,learnerText,instruction){
       +(s.spec.options.length?'\n选项：'+s.spec.options.join(' / '):'')
     :(hasBank
       ?'\n本节检查题由程序从题库选择，讲解后单独展示；不要自己出检查题。'
-      :'\n本节没有题库题；请在 explain 响应里按下面的格式给出一个 question，程序会校验并冻结；讲解后不要给答案。');
+      :(s.source==='review'
+        ?'\n本节没有题库题；请在本次 check 响应里按下面的格式给出一个 question，程序会校验并冻结；不要讲解，不要给答案。'
+        :'\n本节没有题库题；请在 explain 响应里按下面的格式给出一个 question，程序会校验并冻结；讲解后不要给答案。'));
   const protocol='\n\n【V2 知识点教学回合 · 最高优先级】\n'
     +'这一轮不是普通开放课堂；与上面的模式、节奏或输出格式冲突时，以本段为准。\n'
     +'课程：'+course.name+'\n知识点：'+node.id+' '+node.name+'\n类型：'+node.type+'；难度：'+node.difficulty+'\n学习目标：'+node.learning_objective+'\n内部前置：'+prerequisites+'\n外部前置诊断：'+diagnosticSummary+'\n'
@@ -5279,6 +5346,18 @@ function v2Handle(protocol,purpose){
     v2Render();return;
   }
   if(purpose==='assess'){v2HandleAssess(protocol);return}
+  if(purpose==='question'){
+    if(!protocol.question){
+      s.turn.stop('missing-question');
+      v2EndUI('安全停止','模型没有给出可判分的复习检查题，本轮不写证据。');return;
+    }
+    s.spec=protocol.question;
+    s.history.push({role:'assistant',content:protocol.message});
+    v2Log('伙伴',protocol.message);
+    v2ShowQuestion(s.spec,'复习检查题');
+    v2SetState('等待检查回答');
+    v2Render();return;
+  }
   if(purpose==='repair'){
     s.history.push({role:'assistant',content:protocol.message});
     v2Log('伙伴',protocol.message);
@@ -5362,11 +5441,13 @@ async function v2SubmitCheck(answer){
     courseId:s.courseId,nodeId:s.node.id,knowledgeNodeId:s.node.id,
     questionId:s.spec.questionId,result:graded.result,verifiedBy:graded.verifiedBy,
     errorType:'none',hintsUsed:hints,independent:hints===0&&attempt===1,
-    attemptCount:attempt,source:'practice',sessionId:s.binding.learningSessionId,
+    attemptCount:attempt,source:s.source==='review'?'review':'practice',
+    sessionId:s.binding.learningSessionId,
     turnId:s.turn.binding.turnId,modelAssessment:null,
     answer:answer,question:s.spec,createdAt:new Date().toISOString()
   });
   const saved=writeEvidence(record);
+  if(saved)syncReviewForEvidence(record);
   s.history.push({role:'user',content:answer});
   v2Log('我',answer);
   v2Log('系统','程序判分：'+graded.result+'（'+graded.basis+'）'+(saved?'，证据已保存。':'，证据未保存。'));
@@ -5454,11 +5535,45 @@ function v2BeginModel(){
     '提出一个能暴露学生起点的问题；一次只问一个问题。');
 }
 
-function v2Start(){
+function v2Start(){v2StartWith({source:'practice'})}
+function v2StartWith(options){
   if(TEACH_NODE){toast('本轮还没结束');return}
   if(!V2_KNOWLEDGE){toast(V2_ERROR||'知识点内容还没载入');return}
-  const node=v2SelectedNode();if(!node){toast('先选一个知识点');return}
+  const opts=options||{};
+  const requested=opts.nodeId&&V2_KNOWLEDGE.byId[opts.nodeId]?V2_KNOWLEDGE.byId[opts.nodeId]:null;
+  if(requested){
+    const select=$('teachNodeSelect');
+    if(select)select.value=requested.id;
+  }
+  const node=requested||v2SelectedNode();if(!node){toast('先选一个知识点');return}
+  const source=opts.source==='review'?'review':'practice';
   const courseId=v2CourseId();
+  const qbox=$('teachNodeQuestion');if(qbox)qbox.hidden=true;
+  const next=$('teachNodeNext');if(next)next.hidden=true;
+  $('teachNodeLog').innerHTML='';
+
+  if(source==='review'){
+    TEACH_NODE={
+      node:node,courseId:courseId,turn:null,binding:null,spec:null,
+      controller:null,activeRequest:null,phase:'check',source:source,
+      diagQueue:[],diagSpecs:[],diagIndex:0,diagResults:[],diagClarifyCount:0,
+      history:[],stateLabel:'复习'
+    };
+    const s=TEACH_NODE;
+    const binding={
+      turnId:v2Id('turn'),requestId:v2Id('req'),learningSessionId:CURS||'v2-free',
+      courseKey:s.courseId,chapterId:s.node.id,knowledgeNodeId:s.node.id,
+      goal:s.node.learning_objective
+    };
+    s.turn=TeachingEngine.createTurn(binding);
+    s.binding=s.turn.binding;
+    s.turn.startCheck();
+    v2Log('系统','复习「'+node.name+'」：跳过外部前置诊断，直接出检查题。');
+    v2RenderPanel();
+    v2BeginReview();
+    return;
+  }
+
   const prerequisites=[];
   node.external_prerequisites.forEach(function(p){if(prerequisites.indexOf(p)<0)prerequisites.push(p)});
   const items=evidenceItems();
@@ -5475,18 +5590,31 @@ function v2Start(){
   const specs=queue.map(function(entry){return TeachingEngine.buildSpecFromDiagnostic(entry.item)});
   TEACH_NODE={
     node:node,courseId:courseId,turn:null,binding:null,spec:null,
-    controller:null,activeRequest:null,phase:'diagnostics',
+    controller:null,activeRequest:null,phase:'diagnostics',source:source,
     diagQueue:queue,diagSpecs:specs,diagIndex:0,diagResults:[],diagClarifyCount:0,
     history:[],stateLabel:'准备诊断'
   };
-  $('teachNodeLog').innerHTML='';
-  const qbox=$('teachNodeQuestion');if(qbox)qbox.hidden=true;
-  const next=$('teachNodeNext');if(next)next.hidden=true;
   v2Log('系统','开始「'+node.name+'」。学习目标：'+node.learning_objective);
   if(skipped.length)v2Log('系统','7 天内已通过，跳过诊断：'+skipped.join('、'));
   if(missing.length)v2Log('系统','没有诊断题的外部前置：'+missing.join('、')+'（仅提示，不阻断）。');
   v2RenderPanel();
   if(queue.length)v2ShowDiagnostic();else v2FinishDiagnostics();
+}
+function v2BeginReview(){
+  const s=TEACH_NODE;if(!s||!s.turn)return;
+  s.phase='check';s.source='review';
+  const item=TeachingEngine.pickItem(V2_KNOWLEDGE,s.node.id,evidenceItems());
+  if(item){
+    s.spec=TeachingEngine.buildSpecFromItem(item);
+    v2ShowQuestion(s.spec,'复习检查题');
+    v2Log('系统','作答后由程序判分，并更新复习计划。');
+    v2SetState('等待检查回答');
+    v2Render();return;
+  }
+  v2Log('系统','本节点没有题库题，请模型生成一道复习检查题。');
+  v2SetState('生成复习题…');
+  v2Request('check','请出一道复习检查题，不要讲解，不要给答案。','check','question',
+    '只生成一道能被程序确定性判分的检查题，放在 question 字段；不要讲解，不要给答案。');
 }
 
 function v2Answer(textValue){
@@ -6143,6 +6271,7 @@ function renderCards(){
     r.querySelector('[data-x]').onclick=function(){CD=CD.filter(function(x){return x.id!==c.id});LS.s('cards',CD);renderCards()};
     lst.appendChild(r);
   });
+  renderReviewCenter();
   renderFoot();
 }
 let revBack=false;
@@ -6167,6 +6296,109 @@ function grade(ok){
   const d=revQueue();rev=d.length?d[0].id:null;
   if(!rev&&REV_W){REV_W=false;toast('这一批错题都过了一遍')}
   renderCards();
+}
+
+/* ---------- 知识点复习中心 ----------
+   阶段 6：把 gxv2.evidence 的掌握状态和 gxv2.review 的 FSRS 到期
+   与 V1 错题/闪卡放在同一页，但不改 gx.cards 的含义。 */
+function renderReviewCenter(){
+  if(document.body.dataset.view!=='card')return;
+  const box=$('kreview');if(!box)return;
+  if(typeof ReviewModel==='undefined'||typeof ReviewScheduler==='undefined'){
+    box.innerHTML='<div style="font-size:12px;color:var(--tx3)">复习模块未载入。</div>';
+    return;
+  }
+  if(!V2_KNOWLEDGE){
+    if(V2_ERROR){
+      box.innerHTML='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>知识点复习</b>'
+        +'<span class="tag">内容未载入</span><span class="sp"></span>'
+        +'<button class="sm" id="krRetry">重试</button></div>'
+        +'<div style="font-size:11.5px;color:var(--tx3);margin-top:4px">'+esc(V2_ERROR)+'</div>';
+      const retry=$('krRetry');
+      if(retry)retry.onclick=function(){
+        V2_ERROR='';KREVIEW_LOADING=true;
+        loadV2Knowledge().then(function(){KREVIEW_LOADING=false;renderReviewCenter()},
+          function(){KREVIEW_LOADING=false;renderReviewCenter()});
+      };
+      return;
+    }
+    box.innerHTML='<div style="font-size:12px;color:var(--tx3)">知识点复习载入中…</div>';
+    if(!KREVIEW_LOADING){
+      KREVIEW_LOADING=true;
+      loadV2Knowledge().then(function(){KREVIEW_LOADING=false;renderReviewCenter()},
+        function(){KREVIEW_LOADING=false;renderReviewCenter()});
+    }
+    return;
+  }
+  const now=new Date();
+  const courseId=v2CourseId();
+  const nodes=v2Nodes();
+  const evidence=evidenceItems();
+  const reviewStore=readReviewStore()||{version:1,items:[]};
+  const states=ReviewModel.courseStates(V2_KNOWLEDGE,courseId,evidence,reviewStore.items,now);
+  const dueReviews=ReviewScheduler.dueItems(reviewStore.items,now)
+    .filter(function(item){return !!V2_KNOWLEDGE.byId[item.nodeId]});
+  const counts=ReviewModel.summary(states);
+  const suggestion=ReviewModel.nextSuggestion(states,dueReviews,nodes);
+  const v1Due=dueList(),v1Wrong=v1Due.filter(function(c){return c.w}).length;
+  const stateMap={};states.forEach(function(s){stateMap[s.nodeId]=s});
+  let rows='';
+  nodes.forEach(function(node){
+    const state=stateMap[node.id];if(!state)return;
+    const due=state.due?' · <b style="color:#A32D2D">到期</b>':'';
+    const last=state.recent[0];
+    const lastText=last?('最近：'+last.evidence.result+' · '+String(last.evidence.createdAt||'').slice(0,10)):'暂无证据';
+    const hint=ReviewModel.chapterHint(node,CH,PR);
+    const book=hint?('教材：'+hint.title+(hint.status===2?' · 已掌握':hint.status===0?' · 未学':' · 在学')):'教材：未匹配到当前书架章节';
+    const mode=state.due?'review':'practice';
+    rows+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line2)">'
+      +'<b style="min-width:150px">'+esc(node.name)+'</b>'
+      +'<span class="tag">'+esc(state.label)+due+'</span>'
+      +'<span style="font-size:11.5px;color:var(--tx3)">'+esc(lastText)+'</span>'
+      +'<span style="font-size:11.5px;color:var(--tx3)">'+esc(book)+'</span>'
+      +'<span class="sp"></span>'
+      +'<button class="sm" data-krnode="'+esc(node.id)+'" data-krmode="'+mode+'">'+(state.due?'去复习':state.status==='unseen'?'去学':'去练')+'</button>'
+      +'</div>';
+  });
+  box.innerHTML='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+    +'<b>知识点复习</b>'
+    +'<span class="tag">到期 '+dueReviews.length+' 个 · 待定性 '+counts.qualitative+' 个</span>'
+    +'<span class="sp"></span>'
+    +'<button class="sm pri" id="krStart">开始知识点复习</button></div>'
+    +'<div style="font-size:12px;color:var(--tx2);margin:6px 0">'
+    +(suggestion?('下一步建议：'+esc(suggestion.text)):'暂时没有下一步建议。')
+    +'</div>'
+    +'<div style="font-size:11.5px;color:var(--tx3);margin-bottom:4px">'
+    +'闪卡/错题到期 '+v1Due.length+' 条'+(v1Wrong?'（其中错题 '+v1Wrong+' 条）':'')
+    +'；知识点到期 '+dueReviews.length+' 个。闪卡复习仍用下面的原入口。'
+    +'</div>'
+    +'<div style="max-height:260px;overflow:auto">'+rows+'</div>';
+  Array.prototype.forEach.call(box.querySelectorAll('[data-krnode]'),function(btn){
+    btn.onclick=function(){
+      const nodeId=btn.getAttribute('data-krnode');
+      const mode=btn.getAttribute('data-krmode')==='review'?'review':'practice';
+      v2ReviewNode(nodeId,mode);
+    };
+  });
+  const start=$('krStart');
+  if(start)start.onclick=function(){
+    if(!suggestion){toast('暂时没有可开始的复习项');return}
+    const mode=suggestion.kind==='review'?'review':'practice';
+    v2ReviewNode(suggestion.nodeId,mode);
+  };
+}
+function v2ReviewNode(nodeId,mode){
+  if(!V2_KNOWLEDGE||!V2_KNOWLEDGE.byId[nodeId]){toast('知识点未载入');return}
+  goView('lesson');
+  if(typeof closeLaunch==='function')closeLaunch();
+  /* 复习不要求先开 V1 学习节；把开课/未开课遮罩收起，露出知识点面板 */
+  ['launch','notstarted'].forEach(function(id){const el=$(id);if(el)el.hidden=true});
+  const panel=$('teachNode');if(panel)panel.hidden=false;
+  const select=$('teachNodeSelect');
+  if(select)select.value=nodeId;
+  v2UpdateMastery();
+  v2RenderPanel();
+  v2StartWith({source:mode==='review'?'review':'practice',nodeId:nodeId});
 }
 
 /* ---------- 进度 ---------- */
