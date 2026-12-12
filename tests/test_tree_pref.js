@@ -69,6 +69,7 @@ function boot(opts) {
     runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(win) {
       installIDB(win);
+      win.TextDecoder = TextDecoder; // jsdom 需要显式提供浏览器的 SSE 文本解码器
       if (opts.width !== undefined) {
         Object.defineProperty(win, 'innerWidth', { value: opts.width, configurable: true, writable: true });
       }
@@ -76,7 +77,10 @@ function boot(opts) {
       win.__fetches = 0;
       win.fetch = (url, opt) => {
         win.__fetches++;
-        if (/\/api\/chat|\/chat\/completions/.test(String(url))) return Promise.resolve(sse('收到啦'));
+        if (/\/api\/chat|\/chat\/completions/.test(String(url))) {
+          if (win.__failFetch) return Promise.reject(new Error('断网'));
+          return Promise.resolve(sse('收到啦'));
+        }
         return Promise.reject(new Error('测试不联网'));
       };
       win.URL.createObjectURL = () => 'blob:x'; win.URL.revokeObjectURL = () => {};
@@ -108,6 +112,11 @@ function boot(opts) {
   ok(/【课堂偏好 · 学习者自己写的】/.test(src), '课堂偏好会拼进 sysMsg');
   ok(/function renderCourseTree\(/.test(src) && /function newChat\(/.test(src),
     '课程树与多会话函数都在');
+  ok(/id="pfclose"/.test(src), '偏好卡片有 ✕ 关闭按钮');
+  ok(/```svg/.test(src) && /USE_PROFILES:\{svg:true/.test(src),
+    '示意图：模型用 svg 围栏输出，前端走 svg profile 清洗');
+  ok(/FORBID_TAGS:\['script','foreignObject'/.test(src), '示意图禁止脚本与 foreignObject');
+  ok(/data-retry>重试这条/.test(src), '断网错误气泡里有「重试这条」');
 
   /* ============ 2. 桌面：课程树 ============ */
   log('');
@@ -171,6 +180,17 @@ function boot(opts) {
       '偏好排在 EXIT 之前：比人格/模式优先，压不过当场节奏命令');
     ok(ev('bkpKeys().indexOf("gx.pref") >= 0'), '偏好随一键备份导出');
     ok(q('#pfsave').disabled === true, '保存后按钮回到禁用态');
+    ok(q('#prefpanel').hidden === true, '保存后卡片自动收起');
+    q('#prefopen').click();
+    ok(q('#prefpanel').hidden === false, '可再次打开');
+    q('#pfclose').click();
+    ok(q('#prefpanel').hidden === true, '✕ 能关闭卡片');
+    q('#prefopen').click();
+    doc.body.click();
+    ok(q('#prefpanel').hidden === true, '点面板外面也能关闭');
+    q('#prefopen').click();
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    ok(q('#prefpanel').hidden === true, 'Esc 能关闭卡片');
 
     q('#pfclr').click();
     ok(ev('PREF') === '' && q('#pfpct').textContent === '0%', '清空后偏好与百分比归零');
@@ -280,7 +300,38 @@ function boot(opts) {
       '底部「学习」tab 回到课堂，已开课不再拿向导拦人');
     q('#mcaps [data-act="start"]').click();
     ok(q('#launch').hidden === false, '底部「✦ 上课」开新的一节时必经向导');
+    q('#mfPre').click();
+    ok(q('#prefpanel').hidden === false, '手机「偏好」打开卡片');
+    q('#mfPre').click();
+    ok(q('#prefpanel').hidden === true, '手机再次点「偏好」能关闭（原来只开不关）');
     ok(A.errs.length === 0, '手机流程无 JS 异常：' + A.errs.join(' | '));
+    w.close();
+  }
+
+  /* ============ 7. 断网：保留提问 + 重试 ============ */
+  log('');
+  log('=== 7. 断网：提问不丢，错误气泡可重试 ===');
+  {
+    const A = boot(); const w = A.wnd, doc = w.document;
+    const q = s => doc.querySelector(s), ev = s => w.eval(s);
+    await wait(120);
+    ev('document.getElementById("key").value="k";document.getElementById("base").value="https://api.test"');
+    w.__failFetch = true;
+    await w.eval('ask("断网时问的问题")');
+    await wait(30);
+    ok(ev('MS.filter(function(m){return m.r==="user"&&m.c==="断网时问的问题"}).length') === 1,
+      '失败后用户提问仍留在记录里（不再被 pop）');
+    ok(q('[data-retry]') !== null, '错误气泡里有「重试这条」');
+    const before = w.__fetches;
+    w.__failFetch = false;
+    q('[data-retry]').click();
+    await wait(80);
+    ok(w.__fetches === before + 1, '点重试只重发一次，实际 ' + (w.__fetches - before) + ' 次');
+    ok(ev('MS.filter(function(m){return m.r==="user"&&m.c==="断网时问的问题"}).length') === 1,
+      '重试没有插入重复的用户消息');
+    ok(ev('MS[MS.length-1].r') === 'a' && /收到啦/.test(ev('MS[MS.length-1].c')),
+      '重试后拿到回答并写回记录');
+    ok(A.errs.length === 0, '断网重试流程无 JS 异常：' + A.errs.join(' | '));
     w.close();
   }
 

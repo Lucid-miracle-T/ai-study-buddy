@@ -150,6 +150,14 @@ button.sm{padding:4px 9px;font-size:12px}
 .body code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;background:#f1efe8;padding:1px 5px;border-radius:4px}
 .body pre code{background:none;padding:0}
 .body img{max-width:100%;border-radius:6px;margin:6px 0}
+/* 模型画的教学示意图：宽图允许横向滚，不撑破气泡；暗色主题靠 currentColor 自动跟随 */
+.body .svgfig{margin:9px 0;overflow-x:auto}
+.body .svgfig svg{max-width:100%;height:auto;display:block}
+/* 断网 / 请求失败：保留已流出的内容，给一个明确的重试入口 */
+.retrysep{height:1px;background:var(--line);margin:9px 0}
+.retryrow{margin-top:8px}
+.retryrow .sm{font-size:12px;padding:4px 12px;border-radius:14px}
+.retryrow .sm.hot{border-color:var(--blue);color:var(--blue)}
 .body table{border-collapse:collapse;margin:9px 0;font-size:13px}
 .body th,.body td{border:1px solid var(--line2);padding:5px 9px}
 .body blockquote{border-left:3px solid var(--line2);padding-left:11px;color:var(--tx2);margin:9px 0}
@@ -900,6 +908,9 @@ body.dark #symbar .symgrid{background:var(--panel);border-top-color:var(--line2)
 #prefpanel[hidden]{display:none}
 #prefpanel .pf-h{font-size:15px;font-weight:600;color:var(--tx)}
 #prefpanel .pf-sub{font-size:12px;color:var(--tx3);margin:4px 0 12px}
+#prefpanel .pf-x{position:absolute;right:6px;top:4px;border:none;background:none;
+  color:var(--tx3);font-size:16px;line-height:1;padding:7px;cursor:pointer;font-family:inherit}
+#prefpanel .pf-x:hover{color:var(--tx)}
 #preftxt{width:100%;background:var(--panel);color:var(--tx);
   border:1px solid var(--line2);border-radius:9px;padding:11px 12px;
   font-size:13px;line-height:1.7;min-height:92px;resize:vertical}
@@ -955,6 +966,17 @@ body.mobile #mfab button{border:none;background:none;color:var(--tx2);
   font-size:13px;padding:10px 13px;font-family:inherit;white-space:nowrap}
 body.mobile #mfab button+button{border-top:1px solid var(--line)}
 body.mobile #prefopen{display:none}       /* 手机上由右下悬浮胶囊里的「偏好」接管 */
+/* 手机上偏好卡片限高、内部滚动：打开时至少给对话区留一半屏幕 */
+body.mobile #prefpanel{max-height:calc(100dvh - 220px);overflow-y:auto}
+/* 手机对话正文 14px 起：比全站 15px 略小，设置里的「大 / 更大」仍然覆盖它 */
+body.mobile:not(.fs2):not(.fs3) .msg .body{font-size:14px}
+/* 学习首页状态条压成单行横向滚：原来三行、占掉一百多像素对话区 */
+body.mobile #homebar{flex-wrap:nowrap!important;overflow-x:auto;white-space:nowrap;
+  scrollbar-width:none;-webkit-overflow-scrolling:touch}
+body.mobile #homebar::-webkit-scrollbar{display:none}
+body.mobile #homebar>*{flex:none}
+body.mobile #homebar .sp{display:none}
+body.mobile #homebar #hbResume{max-width:46vw;overflow:hidden;text-overflow:ellipsis}
 body.mobile #drawer #ctabs,body.mobile #drawer #stabs{display:none}
 body.mobile #drawer #ctree{flex:none;max-height:48vh;overflow-y:auto;
   border-bottom:none;padding:2px 0}
@@ -1340,6 +1362,7 @@ body.mobile .gd-row button{margin-left:auto}
              节奏命令条不删，收进「快捷节奏命令」里，需要时还能展开。 -->
         <button class="sm" id="prefopen" title="课堂偏好：写下你希望伙伴怎样教你">偏好</button>
         <div id="prefpanel" hidden>
+          <button type="button" class="pf-x" id="pfclose" aria-label="关闭课堂偏好" title="关闭">✕</button>
           <div class="pf-h">课堂偏好</div>
           <div class="pf-sub">你希望伙伴怎样教你？</div>
           <textarea id="preftxt" rows="4" maxlength="500" placeholder="例如：多用生活中的例子，每次只问一个问题。"></textarea>
@@ -3265,14 +3288,17 @@ function closePref(){const p=$('prefpanel');if(p)p.hidden=true}
 function savePref(v){
   PREF=String(v||'').slice(0,PREF_MAX).trim();LS.s('pref',PREF);
   const t=$('preftxt');if(t)t.value=PREF;
-  prefMeter();toast(PREF?'课堂偏好已保存 · 从下一次发言起生效':'课堂偏好已清空');
+  prefMeter();closePref();
+  toast(PREF?'课堂偏好已保存 · 从下一次发言起生效':'课堂偏好已清空');
 }
 function initPrefUI(){const t=$('preftxt');if(t)t.value=PREF;prefMeter()}
 onId('prefopen',function(){const p=$('prefpanel');if(p&&p.hidden)openPref();else closePref()});
+onId('pfclose',closePref);
 onId('mfPre',function(){
   /* 偏好面板挂在课堂的输入栏上：从群聊 / 教材页点悬浮按钮要先回课堂，别点了没反应 */
   if(document.body.dataset.view&&document.body.dataset.view!=='lesson')goView('lesson');
-  openPref();
+  /* 手机上的「偏好」是唯一入口：再点一次要能关闭，不能只开不关 */
+  const p=$('prefpanel');if(p&&!p.hidden)closePref();else openPref();
 });
 onId('mfSym',function(){
   if(document.body.dataset.view&&document.body.dataset.view!=='lesson')goView('lesson');
@@ -3286,6 +3312,14 @@ onId('pfpace',function(){
   toast(on?'节奏命令条已展开（输入框上方）':'节奏命令条已收起');
 });
 {const pt=$('preftxt');if(pt)pt.addEventListener('input',prefMeter)}
+/* 点面板外面 / 按 Esc 也能关：手机上 ✕ 很小，不能只留一个关闭点 */
+document.addEventListener('click',function(e){
+  const p=$('prefpanel');if(!p||p.hidden)return;
+  const t=e.target;
+  if(p.contains(t)||(t&&t.closest&&t.closest('#prefopen,#mfPre')))return;
+  closePref();
+});
+document.addEventListener('keydown',function(e){if(e.key==='Escape')closePref()});
 /* ---------- 手机对标外壳：顶部 tab / 底部大胶囊 / 四个主 tab / 悬浮工具 ---------- */
 function syncMobileTabs(v){
   ['mtabs','mtabbar'].forEach(function(id){
@@ -3451,7 +3485,20 @@ document.addEventListener('copy',function(e){
   }catch(err){/* 复制本身不能因为公式处理而失败 */}
 });
 function md(src){
-  let s=normGlyph(String(src));const st=[],ct=[];
+  let s=normGlyph(String(src));const st=[],ct=[],sv=[];
+  /* 教学示意图：模型用 ```svg 围栏输出。先抽出来单独清洗，别让 marked 当普通代码块；
+     清洗失败 / 超限就原样留在 markdown 里，降级为一段可复制的代码，绝不影响其它内容。 */
+  s=s.replace(/```svg[ \t]*\r?\n([\s\S]*?)```/gi,function(m,svg){
+    if(typeof DOMPurify==='undefined'||svg.length>262144)return m;
+    let clean='';
+    try{
+      clean=DOMPurify.sanitize(svg,{USE_PROFILES:{svg:true,svgFilters:true},
+        FORBID_TAGS:['script','foreignObject','style','a','image','use'],
+        FORBID_ATTR:['href','xlink:href']});
+    }catch(e){clean=''}
+    if(!/<svg[\s>]/i.test(clean))return m;
+    sv.push(clean);return '\n\n%%S'+(sv.length-1)+'%%\n\n';
+  });
   /* 出处卡片：跟公式一样先抽成占位符，绕开 marked/DOMPurify，最后还原成可点的 chip。
      伙伴按 CITE 硬规则写 〔出处:分册 · 章节〕，学生点一下就能去教材目录核对那一节。 */
   s=s.replace(/〔\s*出处\s*[:：]\s*([^〕]{1,160})〕/g,function(m,p){
@@ -3494,7 +3541,14 @@ function md(src){
       })+'<';
     });
   }
-  const h2=h.replace(/%%M(\d+)%%/g,function(m,i){return st[(+i)-1]!==undefined?st[(+i)-1]:''});
+  let h2=h.replace(/%%M(\d+)%%/g,function(m,i){return st[(+i)-1]!==undefined?st[(+i)-1]:''});
+  /* 示意图占位符：独立成段时连同外层的 <p> 一起去掉，避免留下空段落 */
+  h2=h2.replace(/<p>\s*%%S(\d+)%%\s*<\/p>/g,function(m,i){
+    return sv[+i]!==undefined?'<div class="svgfig">'+sv[+i]+'</div>':'';
+  });
+  h2=h2.replace(/%%S(\d+)%%/g,function(m,i){
+    return sv[+i]!==undefined?'<div class="svgfig">'+sv[+i]+'</div>':'';
+  });
   return h2.replace(/%%C(\d+)%%/g,function(m,i){
     const t=ct[+i];if(t===undefined)return '';
     const off=/未带教材|教材外|无出处/.test(t);
@@ -4712,6 +4766,10 @@ function sysMsg(){
     +'不要直接粘贴数学样式的 Unicode 字母（𝑘 𝐦 𝒙）、上下标字符（₀ ² ⁻¹）或表情符号来代替数学符号——'
     +'中文系统字体里没有这些字形，会显示成一个空方框；'
     +'也不要用 □ ◇ 这类方块充当占位符，要把你指的东西直接写出来。'
+    +'遇到几何图形、映射、面积、函数图像这类只用文字很难说清的抽象概念时，用 ```svg 围栏画一张简洁示意图：'
+    +'根元素用 <svg viewBox="0 0 600 400" xmlns="http://www.w3.org/2000/svg">，只用 rect / circle / line / path / polygon / text / marker 等基本元素；'
+    +'线条和文字统一用 currentColor（背景保持透明）；不要脚本、foreignObject、外部图片或 <style>，也不要把整张图包进 HTML。'
+    +'图后面仍要用文字讲清它在表达什么；画不出来时不要硬画。'
     +'\n\n'+(ACTS[ACT]||ACTS.mid)
     /* 用词把方向带偏，比算错更难救：学生只能照字面做，你说错一句，他就朝错方向想很久。
        这条是硬要求，不随人格与模式变。 */
@@ -4767,16 +4825,17 @@ async function ask(text,opt){
   /* 只把「这一节」的对话发给伙伴：各节独立，新节从零开始，
      也顺带解决了「越聊越长、越聊越慢」——旧节随时点回去看，但不占上下文 */
   MS.forEach(function(m){if(sid(m)!==CURS)return;pack.push({role:m.r==='user'?'user':'assistant',content:packContent(m.c,m.img)})});
-  pack.push({role:'user',content:packContent(text,opt.img)});
+  /* 重试：这句话上次已经留在 MS 和界面里，别再插一遍；pack 遍历 MS 时已经带上它 */
+  if(!opt.retry)pack.push({role:'user',content:packContent(text,opt.img)});
   /* 先把要占的下标算出来：两条消息是在 MS.push 之前就渲染的，
      若让 addMsg 自己取 MS.length，两条会拿到同一个数（编辑功能依赖这个下标） */
   const bi=MS.length;
-  if(!opt.silent)addMsg('user',text,bi,opt.img);
-  const el=addMsg('assistant','<span style="color:#888780">…</span>',bi+1);
+  if(!opt.silent&&!opt.retry)addMsg('user',text,bi,opt.img);
+  const el=addMsg('assistant','<span style="color:#888780">…</span>',opt.retry?bi:bi+1);
   /* 记下这条对话属于哪门课：流式回答进行中用户可能切走，回答必须写回**原课程**。
      切课会把全局 MS 换成另一门课的数组，若结束时不加判断地 MS.push，回答会串课。 */
   const myCourse=COURSE, myMs=MS, mySess=CURS, myMode=MODEK;
-  MS.push({r:'user',c:text,s:CURS,img:opt.img||''});saveMs();syncLockUI();
+  if(!opt.retry){MS.push({r:'user',c:text,s:CURS,img:opt.img||''});saveMs();syncLockUI()}
   renderSTabs();
   $('stop').disabled=false;ctrl=new AbortController();
   const myCtrl=ctrl;
@@ -4818,20 +4877,35 @@ async function ask(text,opt){
     if(opt.card)return full;
   }catch(e){
     if(String(e.name)==='AbortError'){if(COURSE===myCourse&&CURS===mySess)el.innerHTML=md(full||'（已停止）');return}
-    /* 代理的错误全是「额度/邀请码/限速/连不上」这类可操作提示，保留刚发出的提问，
-       别像 BYOK 那样 MS.pop() 把消息撤掉，让人以为自己没发出去。 */
-    const keep=usePx;
+    /* 断网 / 服务错误：无论 BYOK 还是代理都保留刚发出的提问。
+       以前 BYOK 会 MS.pop() 把消息撤掉，断网重连后连自己问过什么都找不回。 */
     if(COURSE===myCourse){
-      el.innerHTML='<span style="color:#A32D2D">'+(usePx?'':'出错了：')+esc(String(e.message||e))+'</span>';
-      const last=MS[MS.length-1];
-      if(!keep&&last&&last.r==='user'&&last.c===text){MS.pop();saveMs();renderSTabs()}
-    }else if(!keep&&myMs.length&&myMs[myMs.length-1].r==='user'){
-      /* 已切到别的课：只撤掉原课程那条占位的提问，不碰当前课程 */
-      myMs.pop();LS.s('msgs.'+myCourse,myMs);
+      const part=full&&String(full).trim()?md(full)+'<div class="retrysep"></div>':'';
+      el.innerHTML=part+'<span style="color:#A32D2D">'+(usePx?'':'出错了：')+esc(String(e.message||e))+'</span>'
+        +'<div class="retryrow"><button class="sm" type="button" data-retry>重试这条</button></div>';
+      if(CURS===mySess){
+        const rb=el.querySelector('[data-retry]');
+        if(rb)rb.addEventListener('click',function(){
+          const last=MS[MS.length-1];
+          const host=el.closest('.msg');if(host)host.remove();
+          /* 失败后如果又聊了别的，这句话已经不是 MS 末尾：放回输入框，别把旧问题插进新上下文 */
+          if(!last||last.r!=='user'||last.c!==text){
+            const i=$('in');if(i){i.value=text;i.focus()}
+            toast('这句话之后又聊了别的，已放回输入框；确认后直接发送');
+            return;
+          }
+          ask(text,Object.assign({},opt,{retry:true}));
+        });
+      }
     }
     return;
   }finally{BUSY=false;document.body.classList.remove('busy');if(ctrl===myCtrl)$('stop').disabled=true}
 }
+/* 网络恢复：不自动重发（可能重复扣额度），只把重试入口点亮并提示 */
+window.addEventListener('online',function(){
+  document.querySelectorAll('.retryrow [data-retry]').forEach(function(b){b.classList.add('hot')});
+  toast('网络已恢复 · 点消息里的「重试这条」继续');
+});
 /* ---------- 最小教学回合实验 ----------
    这是独立的内存实验入口。普通课堂仍走 ask()，实验不新增存储键，
    也不把模型的自我评价当成程序验证结果。 */

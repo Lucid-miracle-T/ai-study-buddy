@@ -2,10 +2,10 @@
 
 ## 仓库状态
 
-- **记录日期**：2026-12-09
+- **记录日期**：2026-12-12
 - **当前分支**：`codex/v2-stage8`
-- **阶段 8 提交**：`3305cc5`（代码/测试）；文档提交见 `git log`
-- **工作区**：`hackathon-delivery/` 仍未跟踪，未混入阶段 5。
+- **阶段 8 提交**：HEAD `8791d41`（文档）；功能提交 `3305cc5`。
+- **工作区**：阶段 8 后问题修复尚未提交（`index.html`、`tests/test_tree_pref.js`、`tests/test_proxy.js`、本文档、`DECISIONS.md`）；`hackathon-delivery/` 仍未跟踪。
 - **仓库形态**：纯静态单页站点，主要入口是根目录 `index.html`，配置为 `site-config.json`，无 `package.json` 构建入口。
 
 ## 已实现的 V1 能力
@@ -90,6 +90,13 @@
 - 部署：新增 `browser_deploy_v2.cjs`，在 `/sub/` 下验证 content/vendor/review 资源和首页/复习中心。
 - 文档：`docs/architecture/DATA_SAFETY.md`、D-018。
 
+## 阶段 8 后问题修复（2026-12-12，未提交）
+
+- 抽象概念配图：`md()` 支持 ` ```svg ` 围栏；`sysMsg()` 新增“几何/映射/面积/函数图像用 SVG 画图”的格式硬要求。前端用 DOMPurify 3.1.6 的 svg profile 清洗（禁止 `script` / `foreignObject` / `style` / `a` / `image` / `use` 与 `href` / `xlink:href`；超过 256KB 或清洗后不是 `<svg>` 时降级为原始代码块），渲染为 `.svgfig` 容器。提示词要求线条/文字用 `currentColor`，适配深色主题。真实模型输出质量待试点验证。
+- 断网恢复：BYOK 与代理统一保留失败时已发出的提问（废止 BYOK 原先的 `MS.pop()`）；错误气泡保留已流出的部分回答，并给出「重试这条」。重试复用原上下文、不重复插入用户消息；`online` 事件只提示并点亮重试按钮，不自动重发，避免重复扣额度。
+- 手机偏好：修复 `#mfPre` 只调用 `openPref()` 不 toggle 的根因；面板新增 ✕、点面板外部关闭、Esc、保存/清空后自动关闭。手机端面板 `max-height: calc(100dvh - 220px)` 内部滚动；对话正文 14px（设置里的 `fs2` / `fs3` 仍可放大）；`#homebar` 压成单行横向滚动。
+- 数据边界：不新增持久化键、不改 V1 `gx.*` 数据、不升级备份 schema。
+
 ## 当前架构事实
 
 - 大部分页面、状态、提示词、渲染和事件逻辑仍集中在 `index.html`；阶段 2 抽出了 AI 传输和协议契约，阶段 3 加了档案与 `gxv2.*`，阶段 5 加了 `teaching-engine.js` 与知识点教学面板。
@@ -106,7 +113,10 @@
 
 ## 测试与验证
 
-- 全量 jsdom 测试 **64/64 通过，用时 301.0 秒**。
+- 全量 jsdom 测试 **64/64 通过，用时 299.1 秒**（2026-12-12，本轮修复后最终运行）。
+- 本轮新增覆盖：偏好卡片保存后自动收起、✕ / 点外部 / Esc 关闭、手机 `#mfPre` toggle；断网失败后提问保留、错误气泡「重试这条」、重试只发一次且不重复插入用户消息；SVG 提示词与 DOMPurify 清洗配置的源码断言。
+- SVG 清洗实测（DOMPurify 3.1.6 + jsdom）：`svg/defs/marker/rect/text/line` 保留，`script/foreignObject/image/a/style/href/xlink:href` 被移除。
+- 本轮浏览器冒烟：桌面 1280×900 偏好三种关闭方式与 `.svgfig` 管线通过；手机 360×800 正文 14px、`#homebar` 单行（≤48px）、偏好面板限高（316px）、`#mfPre` 二次点击关闭、页面无横向溢出。
 - 新增覆盖：学习档案五段向导、课程选择、保存、刷新后跳过、设置页修改、损坏档案重新走向导。
 - 知识模型：22 个节点、2 门课、10 道题、11 道诊断题；ID 唯一、前置存在、无环、拓扑序、外部前置、题目引用、诊断覆盖和课程匹配。
 - 教学引擎：数值/分数判分、符号判分注入、协议解析、动作选择、状态机、修复/澄清/脚手架上限、证据规范化和掌握阈值。
@@ -120,6 +130,7 @@
 - 备份覆盖：完整导出包含 `gxv2.profile`、`gxv2.evidence`、`gxv2.review`，`dataSchemaVersion` 2，counts 含学习档案/学习证据/复习项；超限/坏 V2 数据按 damaged 处理；跨标签页写 V2 会让预览过期。
 - 白名单审计：三个 V2 精确键在导出/校验器一致，无 `gxv2.*` 动态前缀。
 - 真实浏览器：`browser_home.cjs`、`browser_deploy_v2.cjs`、`browser_teaching_engine.cjs`、`browser_review_center.cjs` 在 1280×900 通过；旧 `browser_teaching_turn.cjs`、`browser_full_data_export.cjs` 通过。
+- `tests/browser_manual_import.cjs` 在 HEAD `8791d41` 基线同样失败：拒绝导入后的 localStorage 快照把 volatile `gx.sync.rev` 纳入 deepEqual（token/时间戳每次写入都变）。本轮未改导入/同步，属既有测试问题。
 - 首页状态条在 360×800 浏览器测试中无横向溢出；知识点教学面板、复习中心和档案向导仍未逐项量窄屏。
 - 没有改 V1 数据键和现有备份格式结构；`gxv2.profile`、`gxv2.evidence`、`gxv2.review` 仍是新增可选键；`dataSchemaVersion` 升为 2，校验器兼容 1。
 
@@ -141,6 +152,8 @@
 14. 完整恢复仍未实现；V2 备份目前只能导出、预览和校验，导出页与 `DATA_SAFETY.md` 已明确，但用户迁移设备仍缺少恢复路径。
 15. 部署子路径测试覆盖 V2 资源；真实静态托管/CDN 组合（缓存、MIME、压缩）尚未逐项验证。
 16. `gxv2.*` 目前只允许三个精确键；后续新增 V2 键必须同时升级 `dataSchemaVersion`、白名单、校验器和失败关闭测试。
+17. SVG 示意图是否稳定按提示输出尚未在真实模型接口验证；畸形/超限 SVG 会降级为代码块，不影响文字讲解。
+18. `browser_manual_import.cjs` 既有失败（HEAD 基线可复现）：需要把 volatile `gx.sync.rev` 从快照比对中剔除，或按 token 忽略。
 
 ## 下一步
 

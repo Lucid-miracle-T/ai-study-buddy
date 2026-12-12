@@ -139,11 +139,14 @@ async function ready(b) {
     ok(w.eval('MS.length') === 2 && w.eval('MS[1].c') === '先看定义', 'SSE 透传正常，回答写回消息');
     ok(w.eval('MS[0].c') === '求导', '提问也在消息里');
 
-    /* BYOK 出错仍按老规矩撤掉提问 —— 别把代理的新行为误加到老路径 */
+    /* BYOK 出错也不再撤掉提问：与代理一致，断网重连后还能点「重试这条」 */
     b.setFetch(async () => errRes(500, { error: { message: 'boom' } }));
     w.eval('MS=[];saveMs()');
     await w.eval('ask("再问一次")');
-    ok(w.eval('MS.length') === 0, 'BYOK 出错时仍会撤掉刚发的提问（老行为不变）');
+    ok(w.eval('MS.length') === 1 && w.eval('MS[0].c') === '再问一次',
+      'BYOK 出错时保留刚发的提问');
+    ok(d.getElementById('mw').innerHTML.indexOf('data-retry') >= 0,
+      'BYOK 错误气泡也带「重试这条」');
     if (b.errs.length) errors.push(...b.errs);
   }
 
