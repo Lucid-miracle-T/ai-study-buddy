@@ -297,7 +297,7 @@ const KX_STUB =
   {
     ok(/function healNestedTex/.test(SRC()), '有 healNestedTex');
     ok(/s=healNestedTex\(s\)/.test(SRC()), 'md() 里确实调了它（而且在配对之前）');
-    const mdSrc = SRC().slice(SRC().indexOf('function md(src)'), SRC().indexOf('function est('));
+    const mdSrc = SRC().slice(SRC().indexOf('function md(src'), SRC().indexOf('function est('));
     ok(mdSrc.indexOf('healNestedTex') < mdSrc.indexOf('katex.renderToString'),
       '顺序对：先压平，再喂 KaTeX');
     ok(/function mathRanges/.test(SRC()), '有 mathRanges');

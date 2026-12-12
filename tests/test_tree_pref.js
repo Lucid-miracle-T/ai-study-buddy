@@ -117,6 +117,9 @@ function boot(opts) {
     '示意图：模型用 svg 围栏输出，前端走 svg profile 清洗');
   ok(/FORBID_TAGS:\['script','foreignObject'/.test(src), '示意图禁止脚本与 foreignObject');
   ok(/data-retry>重试这条/.test(src), '断网错误气泡里有「重试这条」');
+  ok(/默认不要画图/.test(src), '提示词默认不主动画图');
+  ok(/禁止画函数曲线/.test(src), '提示词明确禁止画函数曲线');
+  ok(/class="svgnote"/.test(src), 'AI 示意图注存在且只挂在 AI 输出上');
 
   /* ============ 2. 桌面：课程树 ============ */
   log('');
@@ -332,6 +335,21 @@ function boot(opts) {
     ok(ev('MS[MS.length-1].r') === 'a' && /收到啦/.test(ev('MS[MS.length-1].c')),
       '重试后拿到回答并写回记录');
     ok(A.errs.length === 0, '断网重试流程无 JS 异常：' + A.errs.join(' | '));
+    w.close();
+  }
+
+  /* ============ 8. AI 图注 ============ */
+  log('');
+  log('=== 8. AI 示意图注只加在 AI 输出 ===');
+  {
+    const A = boot(); const w = A.wnd;
+    await wait(120);
+    w.eval('var DOMPurify={sanitize:function(s){return s}}');
+    const withNote = w.eval('md("```svg\\n<svg viewBox=\\"0 0 10 10\\"><rect width=\\"10\\" height=\\"10\\"/></svg>\\n```",{figNote:true})');
+    const noNote = w.eval('md("```svg\\n<svg viewBox=\\"0 0 10 10\\"><rect width=\\"10\\" height=\\"10\\"/></svg>\\n```")');
+    ok(/class="svgfig"/.test(withNote), 'svg 围栏生成 .svgfig');
+    ok(/class="svgnote"/.test(withNote), 'AI 输出带示意图注');
+    ok(/class="svgfig"/.test(noNote) && !/class="svgnote"/.test(noNote), '教材/普通渲染不加图注');
     w.close();
   }
 

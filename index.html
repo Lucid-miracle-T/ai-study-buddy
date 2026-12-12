@@ -153,6 +153,7 @@ button.sm{padding:4px 9px;font-size:12px}
 /* 模型画的教学示意图：宽图允许横向滚，不撑破气泡；暗色主题靠 currentColor 自动跟随 */
 .body .svgfig{margin:9px 0;overflow-x:auto}
 .body .svgfig svg{max-width:100%;height:auto;display:block}
+.body .svgnote{font-size:11px;color:var(--tx3);margin-top:4px;line-height:1.5}
 /* 断网 / 请求失败：保留已流出的内容，给一个明确的重试入口 */
 .retrysep{height:1px;background:var(--line);margin:9px 0}
 .retryrow{margin-top:8px}
@@ -3484,8 +3485,10 @@ document.addEventListener('copy',function(e){
     e.preventDefault();
   }catch(err){/* 复制本身不能因为公式处理而失败 */}
 });
-function md(src){
+function md(src,opts){
   let s=normGlyph(String(src));const st=[],ct=[],sv=[];
+  /* 图注只加在 AI 输出的图上：教材正文里的 svg 不是 AI 画的，不标注 */
+  const figNote=opts&&opts.figNote?'<div class="svgnote">AI 示意图 · 仅供直观理解，精确结论以文字和教材为准</div>':'';
   /* 教学示意图：模型用 ```svg 围栏输出。先抽出来单独清洗，别让 marked 当普通代码块；
      清洗失败 / 超限就原样留在 markdown 里，降级为一段可复制的代码，绝不影响其它内容。 */
   s=s.replace(/```svg[ \t]*\r?\n([\s\S]*?)```/gi,function(m,svg){
@@ -3543,12 +3546,11 @@ function md(src){
   }
   let h2=h.replace(/%%M(\d+)%%/g,function(m,i){return st[(+i)-1]!==undefined?st[(+i)-1]:''});
   /* 示意图占位符：独立成段时连同外层的 <p> 一起去掉，避免留下空段落 */
-  h2=h2.replace(/<p>\s*%%S(\d+)%%\s*<\/p>/g,function(m,i){
-    return sv[+i]!==undefined?'<div class="svgfig">'+sv[+i]+'</div>':'';
-  });
-  h2=h2.replace(/%%S(\d+)%%/g,function(m,i){
-    return sv[+i]!==undefined?'<div class="svgfig">'+sv[+i]+'</div>':'';
-  });
+  const figHtml=function(i){
+    return sv[i]!==undefined?'<div class="svgfig">'+sv[i]+figNote+'</div>':'';
+  };
+  h2=h2.replace(/<p>\s*%%S(\d+)%%\s*<\/p>/g,function(m,i){return figHtml(+i)});
+  h2=h2.replace(/%%S(\d+)%%/g,function(m,i){return figHtml(+i)});
   return h2.replace(/%%C(\d+)%%/g,function(m,i){
     const t=ct[+i];if(t===undefined)return '';
     const off=/未带教材|教材外|无出处/.test(t);
@@ -4644,7 +4646,7 @@ function addMsg(role,txt,idx,img,whoKey){
   /* 题目图摆在文字上面：先看清题，再读自己写的那句话 */
   const pic=img?'<div class="qimg"><img src="'+img+'" alt="上传的题目">'+'</div>':'';
   d.innerHTML='<div class="avbox">'+avHtml(k,nm)+'</div>'
-    +'<div class="mcol"><div class="who">'+esc(nm)+'</div><div class="body">'+pic+md(txt)+'</div></div>';
+    +'<div class="mcol"><div class="who">'+esc(nm)+'</div><div class="body">'+pic+md(txt,{figNote:role!=='user'})+'</div></div>';
   /* 题目图点一下看大图：手机屏幕上缩略图看不清条件 */
   if(img){const im=d.querySelector('.qimg img');if(im)im.onclick=function(){zoomImg(img)}}
   const w=d.querySelector('.who');
@@ -4766,10 +4768,12 @@ function sysMsg(){
     +'不要直接粘贴数学样式的 Unicode 字母（𝑘 𝐦 𝒙）、上下标字符（₀ ² ⁻¹）或表情符号来代替数学符号——'
     +'中文系统字体里没有这些字形，会显示成一个空方框；'
     +'也不要用 □ ◇ 这类方块充当占位符，要把你指的东西直接写出来。'
-    +'遇到几何图形、映射、面积、函数图像这类只用文字很难说清的抽象概念时，用 ```svg 围栏画一张简洁示意图：'
-    +'根元素用 <svg viewBox="0 0 600 400" xmlns="http://www.w3.org/2000/svg">，只用 rect / circle / line / path / polygon / text / marker 等基本元素；'
-    +'线条和文字统一用 currentColor（背景保持透明）；不要脚本、foreignObject、外部图片或 <style>，也不要把整张图包进 HTML。'
-    +'图后面仍要用文字讲清它在表达什么；画不出来时不要硬画。'
+    +'默认不要画图：没有教材原图可依据时，用文字、公式和关键点（顶点、开口、对称轴、定义域、单调性等）把内容讲清。'
+    +'几何构型可以用文字描述关系（例如“左边的竖边被映射成向右弯的曲线”），但不要用文字冒充精确图形。'
+    +'遇到必须看图才能说清的几何构型、电路图、图表时，明确请学习者上传教材原图或拍照，不要自己硬画。'
+    +'只有学习者明确要求画图时，才用 ```svg 围栏画一张极简的关系/结构示意：只允许框、箭头、坐标轴、区间标记，禁止画函数曲线和精确几何；'
+    +'图上文字最多 5 处、每处一行；线条和文字用 currentColor；不要脚本、foreignObject、外部图片或 <style>。'
+    +'函数图像和精确坐标图一律不画——这类图容易画错，改为文字讲关键点，并建议上传教材原图。'
     +'\n\n'+(ACTS[ACT]||ACTS.mid)
     /* 用词把方向带偏，比算错更难救：学生只能照字面做，你说错一句，他就朝错方向想很久。
        这条是硬要求，不随人格与模式变。 */
@@ -4842,7 +4846,7 @@ async function ask(text,opt){
   let full='';   /* 提到 try 外：catch 里也要用（原来在 try 内用 let 声明，abort 时 catch 反而抛错） */
   try{
     full=await requestAI(pack,{signal:ctrl.signal,temp:opt.temp===undefined?0.6:opt.temp,
-      onChunk:function(text){full=text;el.innerHTML=md(full);
+      onChunk:function(text){full=text;el.innerHTML=md(full,{figNote:true});
         if(COURSE===myCourse&&CURS===mySess){
           /* 切走过又切回来时 reloadMsgs 重建过 DOM，正在渲染的 el 成了游离节点——
              把它挂回列表末尾，回答就在原地继续往下长 */
@@ -4851,7 +4855,7 @@ async function ask(text,opt){
           if(PINB)toBottom();
         }},
       onUsage:function(usage){ST.i+=usage.prompt_tokens||0;ST.o+=usage.completion_tokens||0;LS.s('stats',ST)}});
-    if(!full){full='（没有返回内容，检查接口地址与模型名）';el.innerHTML=md(full)}
+    if(!full){full='（没有返回内容，检查接口地址与模型名）';el.innerHTML=md(full,{figNote:true})}
     /* 回答写回「这次对话属于的那门课那一节」，而不是此刻所在的课/节 */
     if(COURSE===myCourse){
       MS.push({r:'a',c:full,s:mySess});saveMs();renderSTabs();
@@ -4876,11 +4880,11 @@ async function ask(text,opt){
     if(TTS&&!opt.card&&COURSE===myCourse&&CURS===mySess)speak(full);
     if(opt.card)return full;
   }catch(e){
-    if(String(e.name)==='AbortError'){if(COURSE===myCourse&&CURS===mySess)el.innerHTML=md(full||'（已停止）');return}
+    if(String(e.name)==='AbortError'){if(COURSE===myCourse&&CURS===mySess)el.innerHTML=md(full||'（已停止）',{figNote:true});return}
     /* 断网 / 服务错误：无论 BYOK 还是代理都保留刚发出的提问。
        以前 BYOK 会 MS.pop() 把消息撤掉，断网重连后连自己问过什么都找不回。 */
     if(COURSE===myCourse){
-      const part=full&&String(full).trim()?md(full)+'<div class="retrysep"></div>':'';
+      const part=full&&String(full).trim()?md(full,{figNote:true})+'<div class="retrysep"></div>':'';
       el.innerHTML=part+'<span style="color:#A32D2D">'+(usePx?'':'出错了：')+esc(String(e.message||e))+'</span>'
         +'<div class="retryrow"><button class="sm" type="button" data-retry>重试这条</button></div>';
       if(CURS===mySess){
@@ -4920,7 +4924,7 @@ function teachExpWrite(role,text){
   if(TEACH_EXP)TEACH_EXP.history.push({role:role,text:String(text||'')});
   const box=$('teachExpLog');if(!box)return;
   const d=document.createElement('div');d.style.margin='5px 0';
-  const body=typeof md==='function'?md(String(text||'')):esc(String(text||''));
+  const body=typeof md==='function'?md(String(text||''),{figNote:true}):esc(String(text||''));
   d.innerHTML='<b style="color:'+(role==='我'?'#185FA5':'#3B6E4F')+'">'+esc(role)+'</b>：'+body;
   box.appendChild(d);box.scrollTop=box.scrollHeight;
 }
@@ -5310,7 +5314,7 @@ function v2Render(){
 function v2Log(role,textValue){
   const box=$('teachNodeLog');if(!box)return;
   const div=document.createElement('div');div.style.margin='5px 0';
-  const body=typeof md==='function'?md(String(textValue||'')):esc(String(textValue||''));
+  const body=typeof md==='function'?md(String(textValue||''),{figNote:role!=='我'&&role!=='系统'}):esc(String(textValue||''));
   div.innerHTML='<b style="color:'+(role==='我'?'#185FA5':role==='系统'?'#8A6D3B':'#3B6E4F')+'">'+esc(role)+'</b>：'+body;
   box.appendChild(div);box.scrollTop=box.scrollHeight;
 }
@@ -5982,7 +5986,7 @@ function addChatMsg(m){
   const k=m.r==='user'?'__me':(m.w||members()[0]||who);
   const nm=m.r==='user'?meName():getP(k).n;
   d.innerHTML='<div class="avbox">'+avHtml(k,nm)+'</div>'
-    +'<div class="mcol"><div class="who">'+esc(nm)+'</div><div class="body">'+md(m.c)+'</div></div>';
+    +'<div class="mcol"><div class="who">'+esc(nm)+'</div><div class="body">'+md(m.c,{figNote:m.r!=='user'})+'</div></div>';
   $('chatmw').appendChild(d);
   const lg=$('chatlog');if(lg)lg.scrollTop=lg.scrollHeight;
   return d.querySelector('.body');
@@ -6045,7 +6049,7 @@ async function chatAsk(text){
     for(const k of mem){
       const el=addChatMsg({r:'a',w:k,c:'<span style="color:#888780">…</span>'});
       let full='';
-      try{full=await chatOne(k,text,function(s){full=s;el.innerHTML=md(s)})}
+      try{full=await chatOne(k,text,function(s){full=s;el.innerHTML=md(s,{figNote:true})})}
       catch(e){full='出错了：'+String(e.message||e);el.innerHTML='<span style="color:#A32D2D">'+esc(full)+'</span>'}
       GCHAT.push({r:'a',w:k,c:full,t:Date.now()});saveChat();
     }
