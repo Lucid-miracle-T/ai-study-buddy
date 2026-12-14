@@ -220,6 +220,107 @@
       + (chapterTitle ? ' · ' + text(chapterTitle, 120) : '');
   }
 
+  /* 用户上传图归档：记录字段与本地图片一致，仅 source 固定为 upload:<hash>。 */
+  const UPLOAD_PREFIX = 'upload:';
+
+  /* 把 hash 规范化为小写字母数字并要求长度 8–64；非法返回空串。 */
+  function uploadSource(hash) {
+    const value = String(hash === undefined || hash === null ? '' : hash)
+      .toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (value.length < 8 || value.length > 64) return '';
+    return UPLOAD_PREFIX + value;
+  }
+
+  /* 判断字符串是否为规范化的 upload:<hash> 来源。 */
+  function isUploadSource(source) {
+    if (typeof source !== 'string') return false;
+    const value = source.trim().toLowerCase();
+    if (value.indexOf(UPLOAD_PREFIX) !== 0) return false;
+    return uploadSource(value.slice(UPLOAD_PREFIX.length)) === value;
+  }
+
+  function hex8(value) {
+    return (value >>> 0).toString(16).padStart(8, '0');
+  }
+
+  /* 无 SubtleCrypto 时的回退：两轮不同 seed 的 FNV-1a，拼成 16 位 hex。 */
+  function fallbackUploadHash(input) {
+    return hex8(hash32(input, 2166136261)) + hex8(hash32(input, 2246822519));
+  }
+
+  /* 计算图片 data URL 的内容 hash：优先 SHA-256（64 位 hex），不可用时回退 16 位 hex。 */
+  async function uploadHash(dataUrl) {
+    const input = String(dataUrl);
+    try {
+      const cryptoObj = typeof globalThis === 'object' ? globalThis.crypto : null;
+      const subtle = cryptoObj && cryptoObj.subtle;
+      const Encoder = typeof TextEncoder === 'function'
+        ? TextEncoder
+        : (typeof globalThis === 'object' ? globalThis.TextEncoder : null);
+      if (subtle && typeof subtle.digest === 'function' && typeof Encoder === 'function') {
+        const buffer = await subtle.digest('SHA-256', new Encoder().encode(input));
+        const bytes = new Uint8Array(buffer);
+        let hex = '';
+        for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0');
+        if (hex) return hex;
+      }
+    } catch (_) { /* 环境不支持或摘要失败时走回退 */ }
+    return fallbackUploadHash(input);
+  }
+
+  /* 由上传输入组装并校验一条归档记录。 */
+  function makeUploadRecord(input) {
+    const raw = input && typeof input === 'object' ? input : {};
+    const file = text(raw.file, MAX_FILE);
+    if (!file) return { ok: false, error: 'invalid_file' };
+    if (!text(raw.caption, MAX_CAPTION)) return { ok: false, error: 'caption_required' };
+    const source = uploadSource(raw.hash);
+    if (!source) return { ok: false, error: 'invalid_hash' };
+    const info = dataUrlInfo(raw.dataUrl);
+    if (!info) return { ok: false, error: 'invalid_data_url' };
+    const createdAt = raw.createdAt !== undefined && raw.createdAt !== null
+      && String(raw.createdAt).trim()
+      ? raw.createdAt
+      : new Date().toISOString();
+    const record = makeRecord({
+      id: imageId(file, source),
+      file: file,
+      source: source,
+      chapterId: raw.chapterId,
+      caption: raw.caption,
+      mime: info.mime,
+      width: raw.width,
+      height: raw.height,
+      data: raw.dataUrl,
+      createdAt: createdAt
+    });
+    const checked = validateRecord(record);
+    if (!checked.ok) return { ok: false, error: checked.error };
+    return { ok: true, bytes: checked.bytes, record: checked.record };
+  }
+
+  /* 校验新增一张图后是否超出单册或全局容量上限；未超限返回 null。 */
+  function uploadLimitError(existingRecords, file, bytes) {
+    const list = Array.isArray(existingRecords) ? existingRecords : [];
+    const targetFile = text(file, MAX_FILE);
+    const add = typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+    let fileTotal = 0;
+    let total = 0;
+    for (let i = 0; i < list.length; i++) {
+      const record = list[i];
+      if (!record || typeof record !== 'object') continue;
+      let info = null;
+      try { info = dataUrlInfo(record.data); } catch (_) { info = null; }
+      const size = info ? info.bytes : 0;
+      if (!size) continue;
+      total += size;
+      if (targetFile && text(record.file, MAX_FILE) === targetFile) fileTotal += size;
+    }
+    if (fileTotal + add > MAX_BOOK_BYTES) return 'book_limit';
+    if (total + add > MAX_TOTAL_BYTES) return 'total_limit';
+    return null;
+  }
+
   return Object.freeze({
     MIME_BY_EXT: MIME_BY_EXT,
     SUPPORTED_MIME: SUPPORTED_MIME,
@@ -241,6 +342,12 @@
     dataUrlInfo: dataUrlInfo,
     makeRecord: makeRecord,
     validateRecord: validateRecord,
-    manifestLine: manifestLine
+    manifestLine: manifestLine,
+    UPLOAD_PREFIX: UPLOAD_PREFIX,
+    uploadSource: uploadSource,
+    isUploadSource: isUploadSource,
+    uploadHash: uploadHash,
+    makeUploadRecord: makeUploadRecord,
+    uploadLimitError: uploadLimitError
   });
 });

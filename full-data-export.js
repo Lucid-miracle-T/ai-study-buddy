@@ -483,6 +483,20 @@
     return { blob, filename: 'ai-study-buddy-' + metadata.backupId + '.json' };
   }
 
+  /* 阶段 9.2：暴露给恢复运行时做预览、写前快照与写后复算；不改变导出行为。 */
+  if (typeof window !== 'undefined') {
+    window.GXFullExport = {
+      collect,
+      prepareFile,
+      canonicalJson,
+      sha256Canonical,
+      countData,
+      storageKeyAllowed,
+      exactKeys: Array.from(exactKeys),
+      prefixes: prefixes.slice()
+    };
+  }
+
   const labels = {
     books: '教材', chapters: '章节', studySessions: '学习节', messages: '消息',
     wrongAnswers: '错题', flashcards: '闪卡', groupChats: '群聊',
@@ -524,7 +538,7 @@
     const notes = [
       '原始 PDF/EPUB 未持久化，无法恢复。文件只含已保存的解析正文，亦不含视频源文件。',
       '排除 API Key、邀请码、代理和连接凭证。只能检查已知字段和部分可疑内容，无法识别自由文本或图片里的所有凭证。',
-      '当前完整导出只提供导出与校验；完整恢复运行时尚未实现，恢复开发仍需验证器和隔离实验。'
+      '完整恢复请使用「恢复完整备份」：只接受 V2 完整导出文件，恢复前会要求先下载当前数据备份；API Key 与代理凭证不进入备份、也不会被覆盖。'
     ];
     for (const [source, label] of Object.entries(sourceLabels)) {
       const item = coverage[source];
