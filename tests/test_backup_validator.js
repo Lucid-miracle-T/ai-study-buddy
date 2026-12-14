@@ -4,13 +4,15 @@ const validator = require('../backup-validator.js');
 const image = 'data:image/png;base64,iVBORw0KGgo=';
 const avatar = 'data:image/jpeg;base64,/9j/2Q==';
 
-function coverage(status = 'complete') {
-  return {
+function coverage(status = 'complete', withImages = false) {
+  const result = {
     localStorage: { status, skippedKeys: 0, unknownKeys: [], credentialKeys: 0, damagedRecords: 0 },
     bookChapters: { status, damagedRecords: 0 },
     videoCollections: { status, damagedRecords: 0 },
     excluded: { originalDocuments: 'notPersisted', videoFiles: 'notPersisted', credentialFields: 0, otherServiceConfigFields: 0 }
   };
+  if (withImages) result.bookImages = { status, damagedRecords: 0 };
+  return result;
 }
 
 function fixtureData() {
@@ -95,7 +97,7 @@ async function makeV2(data = fixtureData(), overrides = {}, schemaVersion = 1) {
     dataSchemaVersion: schemaVersion,
     backupId: '00000000-0000-4000-8000-000000000001',
     createdAt: '2026-11-29T00:00:00.000Z',
-    coverage: coverage()
+    coverage: coverage('complete', schemaVersion === 3)
   };
   const counts = validator.recomputeCounts(data, schemaVersion);
   const dataHash = await validator.hashCanonical(data);
@@ -172,7 +174,47 @@ async function rehash(doc) {
   await rehash(wrongV2Counts);
   await expectError(wrongV2Counts, 'countsMismatch');
 
-  const futureSchema = await makeV2(fixtureData(), {}, 3);
+  function v3Data() {
+    const data = fixtureData();
+    data.bookImages = [{
+      id: 'gx-img-test-1', file: 'math.md', source: 'images/fig1.png',
+      chapterId: 'math.md#0', caption: '图 1', mime: 'image/png',
+      width: 1, height: 1, data: image, createdAt: '2026-12-09T00:00:00.000Z'
+    }];
+    return data;
+  }
+  const validV3 = await makeV2(v3Data(), {}, 3);
+  const v3Result = await validator.validateBackup(validV3);
+  assert.equal(v3Result.ok, true);
+  assert.equal(v3Result.fullReplacementEligible, true);
+  assert.equal(v3Result.internal.dataSchemaVersion, 3);
+  assert.deepEqual(v3Result.internal.counts, {
+    books: 1, chapters: 1, studySessions: 1, messages: 3, wrongAnswers: 1,
+    flashcards: 1, groupChats: 1, videoCollections: 1, attachments: 2,
+    profile: 1, learningEvidence: 1, reviewItems: 1, bookImages: 1
+  });
+
+  const missingImageCounts = await makeV2(v3Data(), {}, 3);
+  delete missingImageCounts.integrity.counts.bookImages;
+  await rehash(missingImageCounts);
+  await expectError(missingImageCounts, 'invalidCounts');
+
+  const badImageData = await makeV2(v3Data(), {}, 3);
+  badImageData.data.bookImages[0].data = 'data:image/png;base64,invalid!';
+  await rehash(badImageData);
+  await expectError(badImageData, 'invalidBookImageData');
+
+  const badImageChapter = await makeV2(v3Data(), {}, 3);
+  badImageChapter.data.bookImages[0].chapterId = 'other.md#0';
+  await rehash(badImageChapter);
+  await expectError(badImageChapter, 'bookImageChapterMismatch');
+
+  const duplicateImage = await makeV2(v3Data(), {}, 3);
+  duplicateImage.data.bookImages.push({ ...duplicateImage.data.bookImages[0] });
+  await rehash(duplicateImage);
+  await expectError(duplicateImage, 'duplicateBookImageId');
+
+  const futureSchema = await makeV2(fixtureData(), {}, 4);
   await expectError(futureSchema, 'unsupportedDataSchemaVersion');
 
   const keyOrderA = await validator.hashCanonical({ z: { b: 2, a: 1 }, a: 3 });

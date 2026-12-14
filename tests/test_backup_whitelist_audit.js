@@ -54,4 +54,6 @@ for (const [name, prefix] of [
 const bookStores = [...app.matchAll(/indexedDB\.open\('([^']+)'[^)]*\)[\s\S]{0,700}?createObjectStore\('([^']+)'/g)]
   .map(match => match[1] + '.' + match[2]);
 assert.deepEqual(bookStores.sort(), ['gxbook.ch', 'gxvid.vid'], 'IndexedDB objectStore 清单发生变化，请同步更新导出覆盖范围');
+assert.ok(app.includes("createObjectStore('img'"), '教材图库的 img objectStore 缺失，请同步更新导出覆盖范围');
+assert.ok(app.includes("createObjectStore('ch'"), '教材章节的 ch objectStore 缺失');
 console.log('通过：LS.g/LS.s、直接 localStorage 写入、动态 gx.* 前缀和 IndexedDB objectStore 均已审计');

@@ -11,7 +11,8 @@ const base = 'https://study.test/index.html';
 const localScripts = [
   'teaching-turn.js', 'knowledge-model.js', 'teaching-engine.js',
   'ai-transport.js', 'tutor-protocol.js', 'full-data-export.js',
-  'vendor/ts-fsrs-5.4.2.umd.js', 'review-scheduler.js', 'review-model.js'
+  'vendor/ts-fsrs-5.4.2.umd.js', 'review-scheduler.js', 'review-model.js',
+  'book-images.js'
 ];
 let apiRequests = 0;
 

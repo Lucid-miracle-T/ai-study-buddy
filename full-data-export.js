@@ -30,6 +30,33 @@
   const hasId = value => isRecord(value) && typeof value.id === 'string' && !!value.id;
   const isImage = value => typeof value === 'string'
     && /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-9+/]+={0,2}$/i.test(value);
+  const MAX_BOOK_IMAGE_BYTES = 2 * 1024 * 1024;
+  const MAX_BOOK_IMAGE_TOTAL_BYTES = 20 * 1024 * 1024;
+  function bookImageInfo(value) {
+    if (typeof value !== 'string') return null;
+    const match = /^data:(image\/(?:png|jpeg|jpg|webp|gif|svg\+xml));base64,([A-Za-z0-9+/]*={0,2})$/i.exec(value);
+    if (!match || match[2].length % 4 === 1) return null;
+    const padding = (match[2].match(/=+$/) || [''])[0].length;
+    return {
+      mime: match[1].toLowerCase().replace('image/jpg', 'image/jpeg'),
+      bytes: Math.max(0, Math.floor(match[2].length * 3 / 4) - padding)
+    };
+  }
+  function validBookImage(row) {
+    if (!hasId(row) || typeof row.file !== 'string' || !row.file) return false;
+    if (typeof row.source !== 'string' || !row.source) return false;
+    if (typeof row.chapterId !== 'string' || typeof row.caption !== 'string') return false;
+    if (typeof row.mime !== 'string' || typeof row.data !== 'string') return false;
+    const info = bookImageInfo(row.data);
+    if (!info) return false;
+    const mime = row.mime.toLowerCase().replace('image/jpg', 'image/jpeg');
+    if (info.mime !== mime || info.bytes > MAX_BOOK_IMAGE_BYTES) return false;
+    if (row.width !== null && row.width !== undefined && (!Number.isInteger(row.width) || row.width <= 0)) return false;
+    if (row.height !== null && row.height !== undefined && (!Number.isInteger(row.height) || row.height <= 0)) return false;
+    if (typeof row.createdAt !== 'string' || Number.isNaN(Date.parse(row.createdAt))) return false;
+    if (row.chapterId && row.chapterId.indexOf(row.file + '#') !== 0) return false;
+    return true;
+  }
   const looksLikeCredential = /(?:\b(?:sk-(?:proj-)?[\w-]{12,}|gh[pousr]_[\w-]{15,}|AKIA[A-Z0-9]{16})\b|\bBearer\s+[\w.+/=-]{8,}|https?:\/\/[^\s/@]+:[^\s/@]+@|[?&](?:api[_-]?key|access[_-]?token|token|invite(?:[_-]?code)?|sig(?:nature)?|x-amz-signature)=[^&\s#]+|\b(?:api[_ -]?key|invite[_ -]?code|client[_ -]?secret)\s*[:=]\s*[\w.-]{6,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/i;
 
   function rememberSecret(value, secrets) {
@@ -331,6 +358,7 @@
       groupChats: undefined,
       videoCollections: data.videoCollections?.length,
       attachments: undefined,
+      bookImages: data.bookImages ? data.bookImages.length : null,
       profile: undefined,
       learningEvidence: undefined,
       reviewItems: undefined
@@ -403,15 +431,23 @@
     if (before.pending.length||before.stalePending?.length||before.failure) throw consistencyError('syncUnavailable');
     const report = { secrets: new Set(), removedFields: 0, removedConfigFields: 0 };
     const local = readStorage(report);
-    const [bookSource, videoSource] = await Promise.all([
-      readStore('gxbook', 'ch'), readStore('gxvid', 'vid')
+    const [bookSource, imageSource, videoSource] = await Promise.all([
+      readStore('gxbook', 'ch'), readStore('gxbook', 'img'), readStore('gxvid', 'vid')
     ]);
     const books = checkedRows(bookSource, row => hasId(row) && typeof row.file === 'string'
       && !!row.file && typeof row.txt === 'string', report);
+    const images = checkedRows(imageSource, validBookImage, report);
+    if (images.rows) {
+      const bytes = images.rows.reduce((sum, row) => sum + (bookImageInfo(row.data)?.bytes || 0), 0);
+      if (bytes > MAX_BOOK_IMAGE_TOTAL_BYTES) {
+        images.coverage = { status: 'partial', reason: 'sizeLimit', damagedRecords: images.coverage.damagedRecords || 0 };
+      }
+    }
     const videos = checkedRows(videoSource, row => hasId(row) && Array.isArray(row.items)
       && row.items.every(isRecord), report);
     const coverage = {
-      localStorage: local.coverage, bookChapters: books.coverage, videoCollections: videos.coverage,
+      localStorage: local.coverage, bookChapters: books.coverage, bookImages: images.coverage,
+      videoCollections: videos.coverage,
       excluded: {
         originalDocuments: 'notPersisted',
         videoFiles: 'notPersisted',
@@ -422,6 +458,7 @@
     const data = {};
     if (local.rows) data.localStorage = local.rows;
     if (books.rows) data.bookChapters = books.rows;
+    if (images.rows) data.bookImages = images.rows;
     if (videos.rows) data.videoCollections = videos.rows;
     const after=coordinationSnapshot();
     if (coordinationChanged(before,after)) throw consistencyError(
@@ -433,7 +470,7 @@
     const dataJson = canonicalJson(snapshot.data);
     const dataHash = await sha256Canonical(snapshot.data);
     const metadata = {
-      app: 'ai-study-buddy', formatVersion: 2, dataSchemaVersion: 2,
+      app: 'ai-study-buddy', formatVersion: 2, dataSchemaVersion: 3,
       backupId: crypto.randomUUID(), createdAt: new Date().toISOString(), coverage: snapshot.coverage
     };
     const manifest = { ...metadata, counts: snapshot.counts, dataHash,
@@ -449,16 +486,18 @@
   const labels = {
     books: '教材', chapters: '章节', studySessions: '学习节', messages: '消息',
     wrongAnswers: '错题', flashcards: '闪卡', groupChats: '群聊',
-    videoCollections: '网课合集', attachments: '附件',
+    videoCollections: '网课合集', attachments: '附件', bookImages: '教材图片',
     profile: '学习档案', learningEvidence: '学习证据', reviewItems: '复习项'
   };
   const reasons = {
     databaseMissing: '原数据库不存在', storeMissing: '原数据表不存在',
     quotaExceeded: '存储配额异常', accessDenied: '浏览器禁止读取',
     timeout: '读取超时', blocked: '读取被其他页面阻塞', readFailed: '读取失败',
+    sizeLimit: '图片总量超过上限',
     changed: '读取期间本地数据发生变化', syncUnavailable: '同步状态无法确认'
   };
-  const sourceLabels = { localStorage: '学习记录与设置', bookChapters: '教材章节', videoCollections: '网课合集' };
+  const sourceLabels = { localStorage: '学习记录与设置', bookChapters: '教材章节',
+    bookImages: '教材图片', videoCollections: '网课合集' };
   const panel = document.getElementById('full-export-panel');
   if (!panel) return;
   const status = document.getElementById('full-export-status');

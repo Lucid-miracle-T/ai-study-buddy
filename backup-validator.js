@@ -41,14 +41,24 @@
     maxJsonBytes: 50 * 1024 * 1024,
     maxAttachmentBytes: 8 * 1024 * 1024,
     maxAttachmentTotalBytes: 32 * 1024 * 1024,
+    maxBookImageBytes: 2 * 1024 * 1024,
+    maxBookImageTotalBytes: 20 * 1024 * 1024,
+    maxBookImages: 2000,
     maxChapters: 100000,
     maxVideoItems: 100000
   };
-  const IMAGE_DATA = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/]*={0,2})$/i;
+  const IMAGE_DATA = /^data:(image\/(?:png|jpeg|jpg|webp|gif|svg\+xml));base64,([A-Za-z0-9+/]*={0,2})$/i;
   function isImageData(value) {
     if (typeof value !== 'string' || value === '') return false;
     const match = IMAGE_DATA.exec(value);
     return !!match && match[2].length % 4 !== 1;
+  }
+  function imageMime(value) {
+    return String(value || '').toLowerCase().replace('image/jpg', 'image/jpeg');
+  }
+  function imageBytes(base64) {
+    const padding = (String(base64).match(/=+$/) || [''])[0].length;
+    return Math.max(0, Math.floor(String(base64).length * 3 / 4) - padding);
   }
 
   function error(code, path, message) {
@@ -505,6 +515,79 @@
     return output;
   }
 
+  function validateBookImages(rows, result, limits) {
+    if (!Array.isArray(rows)) {
+      result.errors.push(error('invalidBookImages', 'data.bookImages', '教材图片必须是数组'));
+      return [];
+    }
+    if (rows.length > limits.maxBookImages) {
+      result.errors.push(error('sizeLimit', 'data.bookImages', '教材图片数量超过上限'));
+    }
+    const ids = new Set();
+    const keys = new Set();
+    const output = [];
+    let total = 0;
+    rows.forEach((row, index) => {
+      const path = 'data.bookImages[' + index + ']';
+      if (!record(row)) {
+        result.errors.push(error('invalidBookImage', path, '教材图片记录必须是对象'));
+        return;
+      }
+      const required = ['id', 'file', 'source', 'chapterId', 'caption', 'mime', 'data', 'createdAt'];
+      const missing = required.filter(field => typeof row[field] !== 'string');
+      if (missing.length) {
+        result.errors.push(error('invalidBookImageField', path, '教材图片字段类型不正确：' + missing.join('、')));
+        return;
+      }
+      if (!row.id || !row.file || !row.source) {
+        result.errors.push(error('invalidBookImageField', path, '教材图片缺少 id/file/source'));
+        return;
+      }
+      if (ids.has(row.id)) {
+        result.errors.push(error('duplicateBookImageId', path + '.id', '教材图片 ID 重复'));
+        return;
+      }
+      ids.add(row.id);
+      const key = row.file + '\n' + row.source;
+      if (keys.has(key)) {
+        result.errors.push(error('duplicateBookImageSource', path + '.source', '同一教材的图片路径重复'));
+        return;
+      }
+      keys.add(key);
+      const match = IMAGE_DATA.exec(row.data);
+      if (!match || match[2].length % 4 === 1) {
+        result.errors.push(error('invalidBookImageData', path + '.data', '教材图片 MIME 或 base64 无效'));
+        return;
+      }
+      const mime = imageMime(row.mime);
+      if (imageMime(match[1]) !== mime) {
+        result.errors.push(error('bookImageMimeMismatch', path + '.mime', '图片 MIME 与 data URI 不一致'));
+      }
+      const bytes = imageBytes(match[2]);
+      if (bytes > limits.maxBookImageBytes) {
+        result.errors.push(error('bookImageTooLarge', path + '.data', '单张教材图片超过大小上限'));
+      }
+      total += bytes;
+      if (row.chapterId && row.chapterId.indexOf(row.file + '#') !== 0) {
+        result.errors.push(error('bookImageChapterMismatch', path + '.chapterId', '教材图片章节 ID 与文件名不匹配'));
+      }
+      if (row.width !== null && row.width !== undefined && (!Number.isInteger(row.width) || row.width <= 0)) {
+        result.errors.push(error('invalidBookImageSize', path + '.width', '图片宽度无效'));
+      }
+      if (row.height !== null && row.height !== undefined && (!Number.isInteger(row.height) || row.height <= 0)) {
+        result.errors.push(error('invalidBookImageSize', path + '.height', '图片高度无效'));
+      }
+      if (Number.isNaN(Date.parse(row.createdAt))) {
+        result.errors.push(error('invalidBookImageDate', path + '.createdAt', '图片创建时间无效'));
+      }
+      output.push(sanitizeValue(row, path, result, false));
+    });
+    if (total > limits.maxBookImageTotalBytes) {
+      result.errors.push(error('bookImageTotalTooLarge', 'data.bookImages', '教材图片总量超过大小上限'));
+    }
+    return output;
+  }
+
   function parseImage(value, path, result, attachments, limits) {
     if (value === '' || value === undefined || value === null) return;
     if (typeof value !== 'string') {
@@ -583,7 +666,7 @@
       videoCollections: data.videoCollections ? data.videoCollections.length : null,
       attachments: local ? images.size : null
     };
-    if (schemaVersion === 2) {
+    if (schemaVersion === 2 || schemaVersion === 3) {
       const profile = local ? local.get('gxv2.profile') : null;
       const evidence = local ? local.get('gxv2.evidence') : null;
       const review = local ? local.get('gxv2.review') : null;
@@ -594,6 +677,9 @@
       counts.reviewItems = local
         ? (review && Array.isArray(review.items) ? review.items.length : 0)
         : null;
+    }
+    if (schemaVersion === 3) {
+      counts.bookImages = data.bookImages ? data.bookImages.length : null;
     }
     return counts;
   }
@@ -612,6 +698,11 @@
         result.warnings.push(warning('danglingReference', path, message));
       }
     };
+    (data.bookImages || []).forEach((image, index) => {
+      if (image.chapterId && !chapterIds.has(image.chapterId)) {
+        dangling('data.bookImages[' + index + '].chapterId', '教材图片引用不存在的章节', booksComplete);
+      }
+    });
     rejectExternalAttachmentRefs(data, 'data', result);
     for (const [key, value] of local) {
       if (key.startsWith('gx.sess.') && Array.isArray(value)) {
@@ -720,6 +811,7 @@
       && coverage.localStorage?.status === 'complete'
       && coverage.bookChapters?.status === 'complete'
       && coverage.videoCollections?.status === 'complete'
+      && (schemaVersion !== 3 || coverage.bookImages?.status === 'complete')
       && result.unresolved.length === 0
       && result.errors.length === 0;
     result.internal = {
@@ -784,22 +876,24 @@
     const coverage = {
       localStorage: { status: result.errors.length ? 'partial' : 'complete', unknownKeys: conversion.unresolved, damagedRecords: 0 },
       bookChapters: { status: 'notIncluded', reason: 'v1Format' },
+      bookImages: { status: 'notIncluded', reason: 'v1Format' },
       videoCollections: { status: 'notIncluded', reason: 'v1Format' },
       excluded: { originalDocuments: 'notPersisted', videoFiles: 'notPersisted' }
     };
     result.warnings.push(warning('v1RecoveryUnsupported', 'formatVersion', 'V1 备份仅可识别，当前版本不支持恢复'));
     result.credentialExclusions = conversion.credentialExclusions;
     return buildInternal('v1', 1, { localStorage }, coverage, result, null,
-      { localStorage: true, bookChapters: false, videoCollections: false },
-      { bookChapters: 'v1Format', videoCollections: 'v1Format', originalDocuments: 'notPersisted', videoFiles: 'notPersisted' }, null);
+      { localStorage: true, bookChapters: false, bookImages: false, videoCollections: false },
+      { bookChapters: 'v1Format', bookImages: 'v1Format', videoCollections: 'v1Format',
+        originalDocuments: 'notPersisted', videoFiles: 'notPersisted' }, null);
   }
 
   async function parseV2(doc, result) {
     checkTopKeys(doc, new Set(['app', 'formatVersion', 'dataSchemaVersion', 'backupId', 'createdAt', 'coverage', 'data', 'integrity']), result);
     if (doc.app !== 'ai-study-buddy') result.errors.push(error('invalidApp', '$.app', '应用标识不匹配'));
     if (doc.formatVersion !== 2) result.errors.push(error('unsupportedVersion', '$.formatVersion', '只支持 V2 formatVersion 2'));
-    if (doc.dataSchemaVersion !== 1 && doc.dataSchemaVersion !== 2) {
-      result.errors.push(error('unsupportedDataSchemaVersion', '$.dataSchemaVersion', '只支持 dataSchemaVersion 1 或 2'));
+    if (doc.dataSchemaVersion !== 1 && doc.dataSchemaVersion !== 2 && doc.dataSchemaVersion !== 3) {
+      result.errors.push(error('unsupportedDataSchemaVersion', '$.dataSchemaVersion', '只支持 dataSchemaVersion 1、2 或 3'));
     }
     if (typeof doc.backupId !== 'string' || !doc.backupId) result.errors.push(error('invalidBackupId', '$.backupId', 'backupId 无效'));
     if (typeof doc.createdAt !== 'string' || Number.isNaN(Date.parse(doc.createdAt))) {
@@ -809,8 +903,8 @@
       result.errors.push(error('missingRequiredField', '$', 'coverage、data、integrity 必须是对象'));
       return result;
     }
-    checkTopKeys(doc.coverage, new Set(['localStorage', 'bookChapters', 'videoCollections', 'excluded']), result);
-    checkTopKeys(doc.data, new Set(['localStorage', 'bookChapters', 'videoCollections']), result);
+    checkTopKeys(doc.coverage, new Set(['localStorage', 'bookChapters', 'bookImages', 'videoCollections', 'excluded']), result);
+    checkTopKeys(doc.data, new Set(['localStorage', 'bookChapters', 'bookImages', 'videoCollections']), result);
     checkTopKeys(doc.integrity, new Set(['algorithm', 'canonicalization', 'dataHash', 'manifestHash', 'counts']), result);
     if (doc.integrity.algorithm !== 'SHA-256') result.errors.push(error('unsupportedAlgorithm', '$.integrity.algorithm', '只支持 SHA-256'));
     if (doc.integrity.canonicalization !== 'recursive-key-sorted-json-v1') {
@@ -823,7 +917,9 @@
       result.errors.push(error('invalidHash', '$.integrity.manifestHash', 'manifestHash 格式无效'));
     }
     const coverage = doc.coverage;
-    for (const source of ['localStorage', 'bookChapters', 'videoCollections']) {
+    const coverageSources = ['localStorage', 'bookChapters', 'videoCollections'];
+    if (doc.dataSchemaVersion === 3 || coverage.bookImages !== undefined) coverageSources.push('bookImages');
+    for (const source of coverageSources) {
       if (!record(coverage[source]) || !['complete', 'partial', 'missing', 'unreadable'].includes(coverage[source].status)) {
         result.errors.push(error('invalidCoverage', '$.coverage.' + source, 'coverage 状态无效'));
       }
@@ -860,6 +956,9 @@
     if (Object.prototype.hasOwnProperty.call(doc.data, 'bookChapters')) {
       data.bookChapters = validateChapters(doc.data.bookChapters, result, result.limits);
     }
+    if (Object.prototype.hasOwnProperty.call(doc.data, 'bookImages')) {
+      data.bookImages = validateBookImages(doc.data.bookImages, result, result.limits);
+    }
     if (Object.prototype.hasOwnProperty.call(doc.data, 'videoCollections')) {
       data.videoCollections = validateVideos(doc.data.videoCollections, result, result.limits);
     }
@@ -868,8 +967,11 @@
     else {
       const countNames = ['books', 'chapters', 'studySessions', 'messages', 'wrongAnswers',
         'flashcards', 'groupChats', 'videoCollections', 'attachments'];
-      if (doc.dataSchemaVersion === 2) {
+      if (doc.dataSchemaVersion === 2 || doc.dataSchemaVersion === 3) {
         countNames.push('profile', 'learningEvidence', 'reviewItems');
+      }
+      if (doc.dataSchemaVersion === 3) {
+        countNames.push('bookImages');
       }
       for (const name of countNames) {
         const value = counts[name];
@@ -902,6 +1004,7 @@
     const included = {
       localStorage: Object.prototype.hasOwnProperty.call(data, 'localStorage'),
       bookChapters: Object.prototype.hasOwnProperty.call(data, 'bookChapters'),
+      bookImages: Object.prototype.hasOwnProperty.call(data, 'bookImages'),
       videoCollections: Object.prototype.hasOwnProperty.call(data, 'videoCollections')
     };
     const omitted = {

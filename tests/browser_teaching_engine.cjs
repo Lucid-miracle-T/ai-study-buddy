@@ -9,7 +9,7 @@ const root = path.join(__dirname, '..');
 const base = 'https://study.test/index.html';
 const localScripts = [
   'teaching-turn.js', 'knowledge-model.js', 'teaching-engine.js',
-  'ai-transport.js', 'tutor-protocol.js', 'full-data-export.js'
+  'ai-transport.js', 'tutor-protocol.js', 'full-data-export.js', 'book-images.js'
 ];
 let requestCount = 0;
 

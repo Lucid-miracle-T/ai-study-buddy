@@ -81,6 +81,11 @@ const books = [
   { id: chapter, file: course, title: '一', txt: '第一节\n\n教材正文 🌱', level: 1 },
   { id: course + '#2', file: course, title: '二', txt: '第二节\n\n接续。', level: 2 }
 ];
+const bookImages = [{
+  id: 'gx-img-fixture-1', file: course, source: 'images/fig-1.png',
+  chapterId: chapter, caption: '图 1', mime: 'image/png',
+  width: 1, height: 1, data: image, createdAt: '2026-12-09T00:00:00.000Z'
+}];
 const inaccessibleBook = { id: '第1章 行列式.md#1', file: '第1章 行列式.md', title: '行列式',
   txt: '之前保存的教材包正文', level: 1 };
 const videos = [{ id: '__v_stm1', builtin: true, ver: '1', title: '隐藏网课',
@@ -174,28 +179,46 @@ async function setup(browser, base, withApp = true, initScript, autoDismissDialo
   return { page, context, errors, dialogs };
 }
 
-async function seed(page, storage, chapters, collections) {
-  await page.evaluate(async ({ storage, chapters, collections }) => {
+async function seed(page, storage, chapters, collections, images) {
+  await page.evaluate(async ({ storage, chapters, collections, images }) => {
     localStorage.clear();
     for (const [key, value] of Object.entries(storage)) {
       localStorage.setItem(key, JSON.stringify(value));
     }
-    for (const [name, store, rows] of [['gxbook', 'ch', chapters], ['gxvid', 'vid', collections]]) {
-      if (rows === undefined) continue;
+    if (chapters !== undefined) {
       await new Promise((resolve, reject) => {
-        const request = indexedDB.open(name);
-        request.onupgradeneeded = () => request.result.createObjectStore(store, { keyPath: 'id' });
+        const request = indexedDB.open('gxbook', 2);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains('ch')) db.createObjectStore('ch', { keyPath: 'id' });
+          if (!db.objectStoreNames.contains('img')) db.createObjectStore('img', { keyPath: 'id' });
+        };
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
           const db = request.result;
-          const tx = db.transaction(store, 'readwrite');
+          const tx = db.transaction(['ch', 'img'], 'readwrite');
           tx.oncomplete = () => { db.close(); resolve(); };
           tx.onabort = () => { db.close(); reject(tx.error); };
-          for (const row of rows) tx.objectStore(store).put(row);
+          for (const row of chapters) tx.objectStore('ch').put(row);
+          for (const row of (images || [])) tx.objectStore('img').put(row);
         };
       });
     }
-  }, { storage, chapters, collections });
+    if (collections !== undefined) {
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.open('gxvid');
+        request.onupgradeneeded = () => request.result.createObjectStore('vid', { keyPath: 'id' });
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction('vid', 'readwrite');
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onabort = () => { db.close(); reject(tx.error); };
+          for (const row of collections) tx.objectStore('vid').put(row);
+        };
+      });
+    }
+  }, { storage, chapters, collections, images });
 }
 
 async function rawSnapshot(page) {
@@ -217,6 +240,7 @@ async function rawSnapshot(page) {
       storage: Object.keys(localStorage).map(key => [key, localStorage.getItem(key)]),
       databases,
       book: databases.some(db => db.name === 'gxbook') ? await read('gxbook', 'ch') : null,
+      bookImages: databases.some(db => db.name === 'gxbook') ? await read('gxbook', 'img') : null,
       video: databases.some(db => db.name === 'gxvid') ? await read('gxvid', 'vid') : null
     };
   });
@@ -234,7 +258,7 @@ async function downloaded(page) {
   const output = JSON.parse(raw);
   assert.equal(output.app, 'ai-study-buddy');
   assert.equal(output.formatVersion, 2);
-  assert.equal(output.dataSchemaVersion, 2);
+  assert.equal(output.dataSchemaVersion, 3);
   assert.match(output.backupId, /^[\da-f-]{36}$/);
   assert.equal(event.suggestedFilename(), 'ai-study-buddy-' + output.backupId + '.json');
   assert.equal(new Date(output.createdAt).toISOString(), output.createdAt);
@@ -252,7 +276,7 @@ async function pathCase(browser, base) {
     await seed(page, { ...allowed, 'gx.key': 'legacy-secret-marker',
       'gx.proxy': { url: 'https://proxy.test', invite: 'proxy-secret-marker' },
       'gx.unknown': 'unregistered-marker', 'gx.msgs.': 'invalid-prefix-marker', 'other.app': 42 },
-    [...books, inaccessibleBook], videos);
+    [...books, inaccessibleBook], videos, bookImages);
     assert.equal(await page.evaluate('LITE'), true);
     await page.evaluate('vLoad()');
     assert.equal(await page.evaluate("VS.some(set => set.id === '__v_stm1')"), false);
@@ -260,7 +284,7 @@ async function pathCase(browser, base) {
     const before = await rawSnapshot(page);
     await page.locator(controls.start).click();
     await expectStatus(page, /请核对数量/);
-    assert.match(await page.locator(controls.counts).innerText(), /教材：2[\s\S]*附件：2/);
+    assert.match(await page.locator(controls.counts).innerText(), /教材：2[\s\S]*附件：2[\s\S]*教材图片：1/);
     assert.match(await page.locator(controls.omissions).innerText(), /PDF\/EPUB 未持久化/);
     const { output, raw } = await downloaded(page);
     const local = Object.fromEntries(output.data.localStorage.map(({ key, value }) => [key, value]));
@@ -271,14 +295,17 @@ async function pathCase(browser, base) {
       'gx.myps': { custom: { n: '我的导师', p: '请追问', nested: [{ detail: '保留' }] } } });
     assert.deepEqual(output.data.bookChapters, before.book);
     assert.ok(output.data.bookChapters.some(row => row.id === inaccessibleBook.id));
+    assert.deepEqual(output.data.bookImages, before.bookImages);
+    assert.deepEqual(before.bookImages, bookImages);
     assert.deepEqual(output.data.videoCollections, videos);
     assert.deepEqual(Buffer.from(local['gx.msgs.' + course][0].img.split(',')[1], 'base64'),
       Buffer.from(image.split(',')[1], 'base64'));
     assert.deepEqual(output.integrity.counts, {
       books: 2, chapters: 3, studySessions: 1, messages: 5, wrongAnswers: 1, flashcards: 1,
-      groupChats: 1, videoCollections: 1, attachments: 2,
+      groupChats: 1, videoCollections: 1, attachments: 2, bookImages: 1,
       profile: 1, learningEvidence: 1, reviewItems: 1
     });
+    assert.deepEqual(output.coverage.bookImages, { status: 'complete' });
     assert.deepEqual(output.coverage.localStorage,
       { status: 'complete', skippedKeys: 2, unknownKeys: ['gx.…sgs.', 'gx.…nown'], credentialKeys: 2, damagedRecords: 0 });
     for (const secret of [salt, 'legacy-secret-marker', 'proxy-secret-marker', 'nested-secret-marker',
@@ -311,9 +338,11 @@ async function missingAndEmpty(browser) {
     await expectStatus(page, /部分数据未能读取/);
     assert.match(await page.locator(controls.omissions).innerText(), /网课合集：原数据库不存在/);
     const { output } = await downloaded(page);
-    assert.deepEqual(output.data, { localStorage: [], bookChapters: [] });
+    assert.deepEqual(output.data, { localStorage: [], bookChapters: [], bookImages: [] });
     assert.deepEqual(output.coverage.videoCollections, { status: 'missing', reason: 'databaseMissing' });
+    assert.deepEqual(output.coverage.bookImages, { status: 'complete' });
     assert.equal(output.integrity.counts.chapters, 0);
+    assert.equal(output.integrity.counts.bookImages, 0);
     assert.equal(output.integrity.counts.videoCollections, null);
     assert.deepEqual(await rawSnapshot(page), before);
     await page.evaluate(() => new Promise((resolve, reject) => {
@@ -340,7 +369,8 @@ async function damagedAndLarge(browser) {
       id: 'large#' + String(i).padStart(2, '0'), file: 'large', txt: large + i
     }));
     await seed(page, { 'gx.msgs.__free': messages },
-      [...records, { id: 'broken', file: 42 }, { id: 'bigint', file: 'large', txt: '不支持的数字', bad: 1n }], videos);
+      [...records, { id: 'broken', file: 42 }, { id: 'bigint', file: 'large', txt: '不支持的数字', bad: 1n }],
+      videos, [{ id: 'bad-img', file: 'large' }]);
     await page.evaluate(() => {
       localStorage.setItem('gx.stats', '{损坏');
       localStorage.setItem('gx.cards', '{"invalid":true}');
@@ -354,8 +384,10 @@ async function damagedAndLarge(browser) {
     const { output, raw } = await downloaded(page);
     assert.ok(Buffer.byteLength(raw) > 2 * 1024 * 1024);
     assert.deepEqual(output.data.bookChapters, records);
+    assert.equal(Object.hasOwn(output.data, 'bookImages'), false);
     assert.deepEqual(output.data.localStorage, [{ key: 'gx.msgs.__free', value: messages }]);
     assert.equal(output.coverage.bookChapters.damagedRecords, 2);
+    assert.equal(output.coverage.bookImages.damagedRecords, 1);
     assert.equal(output.coverage.localStorage.damagedRecords, 4);
     assert.deepEqual(await rawSnapshot(page), before);
     assert.deepEqual(errors, []);

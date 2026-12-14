@@ -60,7 +60,10 @@ async function select(page, files) {
 function snapshot(page) {
   return page.evaluate(async () => ({
     books: await IDB.all(),
-    storage: Object.fromEntries(Object.keys(localStorage).map(key => [key, localStorage.getItem(key)])),
+    /* 同步 revision / pending 标记在每次写入后都会变，不属于被测数据。 */
+    storage: Object.fromEntries(Object.keys(localStorage)
+      .filter(key => !key.startsWith('gx.sync.'))
+      .map(key => [key, localStorage.getItem(key)])),
     course: COURSE,
     session: CURS,
     context: CTX,
