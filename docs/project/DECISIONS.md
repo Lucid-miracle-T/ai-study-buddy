@@ -190,6 +190,21 @@
 - **原因**：真实截图暴露模型自画抛物线的文字粘连、上标丢失和对称轴标错；Socratopia（破卷）FAQ 明确「伙伴目前还不能自己识图和画图」，5.0 图示教学只呈现教材已审校图、不临时另画，以避免幻觉。AI 自画图把文字错误换成了图形错误，风险没有降低。
 - **约束**：D-019 的 SVG 清洗、大小上限、重试、手机偏好仍有效；D-020 只收敛「何时画、画什么」与提示词。教材图库不动现有导入/备份结构，阶段 9 单独设计。
 
+### D-021 教材图库 v1：Markdown 图片引用与 AI 按 ID 引用
+
+- **状态**：已实现（2026-12-12，分支 `codex/v2-stage9-images`）
+- **决定**：
+  - **存储**：`gxbook` 升到 version 2，新增 `img` 仓库（`keyPath: id`，`byFile` 索引）。记录含 `id`、`file`、`source`、`chapterId`、`caption`、`mime`、`width`、`height`、`data`、`createdAt`；`id` 由 `file + source` 确定性生成，重复导入不产生新记录。
+  - **正文不动**：教材章节 `txt` 保留原始 `![alt](path)`，图片作为旁路数据按 `file + source` 关联；回滚代码时正文仍可读，不留下自定义 token。
+  - **导入**：`#file` 同时选择教材与图片；按相对路径/文件名匹配，重名图片跳过并提示。超过最长边 1600 或 2MB 的栅格图先压缩；SVG 走 D-019 的 DOMPurify 清洗；GIF 超过 2MB 直接拒绝。缺图显示「图片未导入」，远程 `http(s)` 图不自动抓取，显示占位说明。PDF/EPUB 抽图不做。
+  - **渲染**：`md(src,{imgFile})` 先输出 `.bookimg` 占位，`hydrateBookImages()` 异步从 IndexedDB 补图；MutationObserver 覆盖聊天、群聊、教学日志和教材阅读区，流式重绘后也能补图。
+  - **AI 引用**：`ctxText()` 为当前勾选章节追加 `【教材图索引】`（最多 20 条）；系统提示词要求模型只能按 `〔图:<ID>〕` 引用，禁止编造 ID。`md()` 把已知 ID 渲染成教材图卡片，未知 ID 显示「图未找到」；教材图不加 AI 示意图注，D-020 默认不画图的规则不变。
+  - **备份**：`dataSchemaVersion` 升为 **3**，`counts` 增加 `bookImages`；校验器接受 1/2/3，4+ 拒绝。单图 data URL 上限约 2MB、单册 10MB、总量 20MB；超限导入时拒绝，备份读取失败/损坏按 partial 处理。
+  - **边界**：不新增 `localStorage` 键，不改 V1 `gx.*`；图片只进 `gxbook.img`。
+- **原因**：D-020 把「教材图库」定为阶段 9 第一优先；AI 默认不画图后，最现实的图示来源是教材原图。先做 Markdown 图片引用，范围可控，且不依赖试点数据。
+- **已知限制**：模型没有视觉能力，只能依据图注和上下文引用，不能真正「看懂」图片；同一张图在多个章节出现时只记第一次的 `chapterId`；PDF/EPUB 抽图和用户上传图归档未做；备份体积会随图片增加。
+- **验证**：全量 jsdom 66/66 通过（306.8 秒）；浏览器 8 套通过（home、deploy_v2、review_center、teaching_engine、teaching_turn、full_data_export、manual_import、book_images）。
+
 ## 被明确排除的方向
 
 - 当前阶段不引入微信小程序、收费会员、复杂商业化、社区或创意工坊。

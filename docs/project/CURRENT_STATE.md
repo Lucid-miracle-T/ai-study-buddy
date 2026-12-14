@@ -3,9 +3,9 @@
 ## 仓库状态
 
 - **记录日期**：2026-12-12
-- **当前分支**：`codex/v2-stage8`
-- **阶段 8 提交**：HEAD `8791d41`（文档）；功能提交 `3305cc5`。
-- **工作区**：阶段 8 后问题修复尚未提交（`index.html`、`tests/test_tree_pref.js`、`tests/test_proxy.js`、本文档、`DECISIONS.md`）；`hackathon-delivery/` 仍未跟踪。
+- **当前分支**：`codex/v2-stage9-images`（从 `codex/post-stage8-fixes` 的 `bca596d` 拉出）
+- **阶段 9.1 状态**：教材图库 v1 已实现（2026-12-12）；`main` 未动。
+- **工作区**：`book-images.js`、`index.html`、`full-data-export.js`、`backup-validator.js`、图库/备份测试与文档已修改；`hackathon-delivery/` 仍未跟踪。
 - **仓库形态**：纯静态单页站点，主要入口是根目录 `index.html`，配置为 `site-config.json`，无 `package.json` 构建入口。
 
 ## 已实现的 V1 能力
@@ -90,30 +90,41 @@
 - 部署：新增 `browser_deploy_v2.cjs`，在 `/sub/` 下验证 content/vendor/review 资源和首页/复习中心。
 - 文档：`docs/architecture/DATA_SAFETY.md`、D-018。
 
-## 阶段 8 后问题修复（2026-12-12，未提交）
+## 阶段 8 后问题修复（2026-12-12，已提交 `bca596d`）
 
 - 抽象概念配图（D-019，后由 D-020 收敛）：`md()` 支持 ` ```svg ` 围栏；前端用 DOMPurify 3.1.6 的 svg profile 清洗（禁止 `script` / `foreignObject` / `style` / `a` / `image` / `use` 与 `href` / `xlink:href`；超过 256KB 或清洗后不是 `<svg>` 时降级为原始代码块），渲染为 `.svgfig` 容器。D-020 起提示词默认不画图；只有学习者明确要求时允许极简结构示意（框、箭头、坐标轴、区间标记），函数曲线和精确几何一律不画；所有 AI 图在聊天输出强制显示图注，教材正文 SVG 不加。教材图库排入阶段 9，第一优先 Markdown 图片引用。
 - 断网恢复：BYOK 与代理统一保留失败时已发出的提问（废止 BYOK 原先的 `MS.pop()`）；错误气泡保留已流出的部分回答，并给出「重试这条」。重试复用原上下文、不重复插入用户消息；`online` 事件只提示并点亮重试按钮，不自动重发，避免重复扣额度。
 - 手机偏好：修复 `#mfPre` 只调用 `openPref()` 不 toggle 的根因；面板新增 ✕、点面板外部关闭、Esc、保存/清空后自动关闭。手机端面板 `max-height: calc(100dvh - 220px)` 内部滚动；对话正文 14px（设置里的 `fs2` / `fs3` 仍可放大）；`#homebar` 压成单行横向滚动。
 - 数据边界：不新增持久化键、不改 V1 `gx.*` 数据、不升级备份 schema。
 
+## 阶段 9.1 教材图库 v1（9.1a 底座 + 9.1b AI 引用，2026-12-12）
+
+- 新增 `book-images.js`：Markdown 图片引用解析（跳过代码围栏/转义/远程/data）、`file + source` 确定性 ID、记录校验、2MB/10MB/20MB 大小限制、图索引行格式。
+- `index.html`：`gxbook` 升到 version 2，新增 `img` 仓库与 `byFile` 索引；`addBook` 在一个事务里写章节和图片；导入 `#file` 同时接受图片；`md(src,{imgFile})` 输出 `.bookimg` 占位，`hydrateBookImages()` 异步补图；MutationObserver 覆盖聊天、群聊、教学日志、教材阅读区。
+- 教材正文保持原始 `![alt](path)`，图片作为旁路数据关联；缺图显示「图片未导入」，远程图片不自动抓取。
+- `ctxText()` 为当前勾选章节追加 `【教材图索引】`（最多 20 条）；系统提示词要求模型只能按 `〔图:<ID>〕` 引用；`md()` 把已知 ID 渲染成教材图卡片，未知 ID 显示「图未找到」；D-020 默认不画图规则不变。
+- 备份：`dataSchemaVersion` 升为 3，`counts` 增加 `bookImages`；`full-data-export.js` 读取 `gxbook.img`，`backup-validator.js` 接受 1/2/3、拒绝 4+，校验 data URL、MIME、章节引用和大小。
+- 数据边界：不新增 `localStorage` 键，不改 V1 `gx.*`；图片只在 `gxbook.img`。
+- 测试：全量 jsdom **66/66 通过（306.8 秒）**；浏览器 8 套通过：`browser_home`、`browser_deploy_v2`、`browser_review_center`、`browser_teaching_engine`、`browser_teaching_turn`、`browser_full_data_export`、`browser_manual_import`、`browser_book_images`。`browser_manual_import` 的既有 volatile `gx.sync.rev` 快照问题已修。
+
 ## 当前架构事实
 
 - 大部分页面、状态、提示词、渲染和事件逻辑仍集中在 `index.html`；阶段 2 抽出了 AI 传输和协议契约，阶段 3 加了档案与 `gxv2.*`，阶段 5 加了 `teaching-engine.js` 与知识点教学面板。
-- V1 课程、消息、进度和偏好继续用 `gx.*`；教材在 IndexedDB `gxbook.ch`，网课在 `gxvid.vid`。
+- V1 课程、消息、进度和偏好继续用 `gx.*`；教材在 IndexedDB `gxbook.ch`，教材图片在 `gxbook.img`，网课在 `gxvid.vid`。
 - `gxv2.*` 目前有 `gxv2.profile`、`gxv2.evidence`、`gxv2.review`；掌握按证据实时计算，复习项用 `ts-fsrs 5.4.2` 排期。
 - 知识体系是静态文件 `content/大学数学/` + `knowledge-model.js`，由 `index.html` 在 HTTP 下按需加载；普通课堂仍用 V1 教材/节。
 - 学习档案已有 `course`，但没有课程切换 UI；知识点教学面板和复习中心读取档案课程，普通课堂仍不使用知识模型。
 - `tutor-protocol.js` 已进入 `teaching-engine.js` 和知识点教学面板，也仍被旧教学实验的测试覆盖。
 - `review-scheduler.js`、`review-model.js` 与 vendored `ts-fsrs` 已进入闪卡页“知识点复习”区；V1 闪卡/错题仍走 `gx.cards` + Leitner。
 - 学习首页在 `v-lesson` 顶部：`#homebar` 状态条 + `#homepanel` 可展开面板；不新增视图/导航，不新增持久化键。
-- 备份格式：`formatVersion` 2、`dataSchemaVersion` 2；V2 counts 含学习档案/学习证据/复习项；校验器兼容版本 1。
+- 备份格式：`formatVersion` 2、`dataSchemaVersion` 3；版本 3 counts 含学习档案/学习证据/复习项/教材图片；校验器兼容版本 1/2/3，拒绝 4+。
+- `book-images.js` 负责教材图片的纯逻辑；渲染和 IndexedDB 仍在 `index.html`，教材正文不写自定义 token。
 - `teaching-turn.js` 仍是独立的最小教学回合实验，和新的 `teaching-engine.js` 不混用。
 - 首次档案向导在 jsdom 回归中默认跳过（`__AISTUDY_FORCE_PROFILE__` 打开）；真实浏览器必走。
 
 ## 测试与验证
 
-- 全量 jsdom 测试 **64/64 通过，用时 312.5 秒**（2026-12-12，D-020 收敛后最终运行）。
+- 全量 jsdom 测试 **66/66 通过，用时 306.8 秒**（2026-12-12，阶段 9.1a 教材图库后最终运行）。
 - 本轮新增覆盖：偏好卡片保存后自动收起、✕ / 点外部 / Esc 关闭、手机 `#mfPre` toggle；断网失败后提问保留、错误气泡「重试这条」、重试只发一次且不重复插入用户消息；SVG 提示词与 DOMPurify 清洗配置的源码断言；D-020 后新增「默认不画图 / 禁止函数曲线」源码断言，以及 `md(...,{figNote:true})` 才带 AI 图注、用户消息和教材渲染不带的边界断言。`test_syminsert` 的源码定位改为匹配 `function md(src`，兼容新签名。
 - SVG 清洗实测（DOMPurify 3.1.6 + jsdom）：`svg/defs/marker/rect/text/line` 保留，`script/foreignObject/image/a/style/href/xlink:href` 被移除。
 - 本轮浏览器冒烟：桌面 1280×900 偏好三种关闭方式与 `.svgfig` 管线通过；手机 360×800 正文 14px、`#homebar` 单行（≤48px）、偏好面板限高（316px）、`#mfPre` 二次点击关闭、页面无横向溢出；D-020 图注边界通过（AI 消息带 `svgnote`，用户消息与教材渲染不带），六套浏览器回归全部通过。
@@ -126,13 +137,14 @@
 - 复习 UI：闪卡页合并 V1 到期数、到期节点“去复习”、题库题直接出题、`source: "review"` 证据、FSRS 次数/到期更新。
 - 学习首页：状态条、展开面板、当前知识点/状态、最近证据、历史切节、继续知识点、去复习、档案向导旧选项 guard。
 - 内容校验：`node scripts/verify-content.mjs` 退出码 0；`tests/test_content_verify.js` 守输出。
-- 备份版本：`test_backup_validator.js` 覆盖 version 1/2、V2 counts、缺失/错误 counts、version 3 拒绝；version 1 旧备份（含 V2 键）仍合法。
-- 备份覆盖：完整导出包含 `gxv2.profile`、`gxv2.evidence`、`gxv2.review`，`dataSchemaVersion` 2，counts 含学习档案/学习证据/复习项；超限/坏 V2 数据按 damaged 处理；跨标签页写 V2 会让预览过期。
-- 白名单审计：三个 V2 精确键在导出/校验器一致，无 `gxv2.*` 动态前缀。
-- 真实浏览器：`browser_home.cjs`、`browser_deploy_v2.cjs`、`browser_teaching_engine.cjs`、`browser_review_center.cjs` 在 1280×900 通过；旧 `browser_teaching_turn.cjs`、`browser_full_data_export.cjs` 通过。
-- `tests/browser_manual_import.cjs` 在 HEAD `8791d41` 基线同样失败：拒绝导入后的 localStorage 快照把 volatile `gx.sync.rev` 纳入 deepEqual（token/时间戳每次写入都变）。本轮未改导入/同步，属既有测试问题。
+- 备份版本：`test_backup_validator.js` 覆盖 version 1/2/3、V2/版本 3 counts、缺失/错误 counts、version 4 拒绝；version 1/2 旧备份仍合法。
+- 备份覆盖：完整导出包含 `gxv2.profile`、`gxv2.evidence`、`gxv2.review`、`data.bookImages`，`dataSchemaVersion` 3，counts 含学习档案/学习证据/复习项/教材图片；超限/坏 V2 数据和坏图片记录按 damaged 处理；跨标签页写 V2 会让预览过期。
+- 白名单审计：三个 V2 精确键在导出/校验器一致，无 `gxv2.*` 动态前缀；`gxbook.ch` 与 `gxbook.img` 两个 object store 都被审计。
+- 教材图库：`test_book_images.js` 覆盖 Markdown 解析、稳定 ID、data URL 大小和记录校验；`test_book_image_import.js` 覆盖导入、IndexedDB、章节显示、AI 图索引、未知 ID、缺图和远程占位；`browser_book_images.cjs` 在真实 Chromium 验证同一流程与 360px 无溢出。
+- 真实浏览器：`browser_home.cjs`、`browser_deploy_v2.cjs`、`browser_teaching_engine.cjs`、`browser_review_center.cjs` 在 1280×900 通过；`browser_teaching_turn.cjs`、`browser_full_data_export.cjs`、`browser_book_images.cjs` 通过。
+- `tests/browser_manual_import.cjs` 的既有失败已修：快照排除 `gx.sync.*` 的 volatile revision/pending，不再把同步标记纳入 deepEqual；导入逻辑未改。
 - 首页状态条在 360×800 浏览器测试中无横向溢出；知识点教学面板、复习中心和档案向导仍未逐项量窄屏。
-- 没有改 V1 数据键和现有备份格式结构；`gxv2.profile`、`gxv2.evidence`、`gxv2.review` 仍是新增可选键；`dataSchemaVersion` 升为 2，校验器兼容 1。
+- 没有改 V1 数据键；`gxv2.profile`、`gxv2.evidence`、`gxv2.review` 仍是新增可选键；`dataSchemaVersion` 升为 3，校验器兼容 1/2，拒绝 4+；教材图片只进 `gxbook.img`。
 
 ## 当前主要遗留问题
 
