@@ -1,7 +1,7 @@
-# V2 数据安全、备份与部署边界（阶段 8）
+# V2 数据安全、备份与部署边界（阶段 8 / 阶段 9.2）
 
-记录 V2 持久化数据、备份格式版本、失败关闭、跨标签页检测和部署边界。
-阶段 8 不实现完整恢复运行时；只把导出、校验和预览做扎实，并明确恢复仍未实现。
+记录 V2 持久化数据、备份格式版本、失败关闭、跨标签页检测、部署边界和完整恢复 v1。
+阶段 8 只把导出、校验和预览做扎实；完整恢复运行时由阶段 9.2b（D-022）实现。
 
 ## V2 数据清单
 
@@ -10,7 +10,9 @@
 | `gxv2.profile` | 1 | 学习档案：`id`、`stage`、`grade`、`subject`、`course`、`goal`、`curriculum`、时间戳 | 1 条 | 精确键；字段必填校验 |
 | `gxv2.evidence` | 1 | `{items:[{courseId,nodeId,answer,question,evidence}]}`；冻结题目 + 学生原话 + EvidenceDraft | 500 条 | 精确键；逐条校验 |
 | `gxv2.review` | 1 | `{items:[{nodeId,courseId,card,lastEvidenceId,lastSessionId,lastRatedAt,createdAt,updatedAt}]}`；FSRS card | 200 条 | 精确键；逐条校验 |
-| IndexedDB `gxbook.img` | 1 | `{id,file,source,chapterId,caption,mime,width,height,data,createdAt}`；教材 Markdown 图片 | 单图 2MB、单册 10MB、总量 20MB | 读取 `img` 仓库；逐条校验 data URL、MIME、章节引用和大小 |
+| IndexedDB `gxbook.img` | 1 | `{id,file,source,chapterId,caption,mime,width,height,data,createdAt}`；教材 Markdown 图片，或 `source:'upload:<hash>'` 的用户上传图 | 单图 2MB、单册 10MB、总量 20MB | 读取 `img` 仓库；逐条校验 data URL、MIME、章节引用和大小 |
+| IndexedDB `gxrestore.log` | 1 | 恢复阶段日志：`phase`、`backupId`、`dataHash`、时间戳、失败原因 | 1 条（`id:'current'`） | **不进入导出/备份**；恢复成功后删除 |
+| `gx.sync.restore` | 1 | 恢复租约：`backupId`、`dataHash`、`phase`、`startedAt`、`updatedAt` | 1 条 | 属 `gx.sync.*`，**不进入导出/备份**；恢复成功后清除 |
 
 - 三个 `gxv2.*` 键都在 `full-data-export.js` 的 `exactKeys` 和 `backup-validator.js` 的 `EXACT_KEYS` 中。
 - `gxbook.img` 与 `gxbook.ch` 一样从 IndexedDB 读取，导出为 `data.bookImages`；`img` 仓库不新增 `localStorage` 键。
@@ -35,7 +37,17 @@
 - 教材图片单图超过 2MB、单册超过 10MB 或总量超过 20MB 时：导入阶段拒绝该图并提示；导出阶段总量超限把 `coverage.bookImages` 标为 `partial`（`sizeLimit`），不静默截断。
 - 导出仍排除 API Key、邀请码、代理和连接凭证；只保留服务商与模型偏好。
 - 原始 PDF/EPUB 不持久化，视频源文件不导出；这些限制继续在预览中说明。
-- **完整恢复运行时尚未实现**：导出页明确写出，恢复开发仍需验证器和隔离实验（D-008）。不得把导出或校验描述成“已可恢复”。
+- **完整恢复 v1 已实现（D-022）**：入口为「恢复完整备份」，见下节；旧「从备份恢复」入口仍只处理旧格式，不接收 V2 完整导出文件。
+
+## 完整恢复 v1（阶段 9.2b / D-022）
+
+- **接受范围**：只接受 `formatVersion:2`、`dataSchemaVersion` 1/2/3 且校验器判定可整包恢复（`recoveryScope:'all'`）的备份；V1、partial、损坏或 4+ 拒绝，原数据不变。
+- **流程**：选文件 → `validateBackup()` 预检 → 摘要/警告 → BroadcastChannel 探测其他标签页 → 强制下载当前数据备份（当前无数据时跳过）→ 写 `gx.sync.restore` 租约与 `gxrestore.log` → 写新记录并清理旧记录 → `GXFullExport.collect()` 重收集 → `RestoreRuntime.verifyRestored()` 复算 counts 与规范化哈希 → 清租约/日志并重载。
+- **替换边界**：清空导出白名单覆盖的命名空间后按备份行顺序写入；保留 `gx.key`、`gx.proxy`、`gx.sync.*` 和未知键；清理 `gx.sync.pending.*`。备份未包含的来源（如 schema 1/2 没有 `bookImages`）保持现状并提示。
+- **IndexedDB**：`gxbook` 的 `ch`/`img` 与 `gxvid` 的 `vid` 使用单事务 `replaceAll`（put 全部 → 删除备份里没有的旧记录；事务失败自动回滚）。
+- **闸门**：租约或损坏租约存在时，`siteReady` 顶部显示恢复闸门，阻断课堂入口与正常写入；`openLaunch` / `ask` / `goView` 复查。恢复失败保留租约与 `failed` 日志，下次启动可重选同一文件重试，或选择写前备份回滚。
+- **跨标签页**：恢复前探测并要求关闭其他标签页；恢复期间 `GX_SYNC` 在写路径检查租约，阻断其他标签页的 localStorage 与 IDB 写入。
+- **不进入备份**：`gxrestore.log`、`gx.sync.restore`；`dataSchemaVersion` 仍为 3。
 
 ## 跨标签页检测
 
@@ -56,8 +68,8 @@
 ## origin 迁移边界
 
 - `localStorage` 和 IndexedDB 按 origin（协议 + 域名 + 端口）隔离；换域名、端口或协议不会自动迁移。
-- 当前可用的跨设备边界是 **V2 完整导出 + 校验**；完整恢复运行时未实现，因此不能承诺“换设备可恢复”。
-- 迁移/恢复开发必须以验证器和隔离实验结果为前置；不得直接在生产 origin 上试恢复。
+- 当前可用的跨设备边界是 **V2 完整导出 + 校验 + 完整恢复 v1（D-022）**；恢复是整包替换，不合并。
+- 迁移/恢复以验证器和隔离实验/浏览器端到端测试为前置；不得直接在生产 origin 上试恢复。
 - 同一浏览器内多标签页共用 origin；导出通过 `GX_SYNC` 检测并发写入，不声称跨存储引擎的原子快照。
 
 ## 测试矩阵
@@ -68,15 +80,18 @@
 | 白名单 | `test_backup_whitelist_audit.js`：三个 V2 精确键、导出/校验键集合一致、无 `gxv2.*` 动态前缀、`gxbook.ch`/`gxbook.img` 仓库审计 |
 | 浏览器导出 | `browser_full_data_export.cjs`：schema 3、V2/教材图片数据与数量、损坏/超限记录、凭证、root/subpath、跨标签页 |
 | 教材图库 | `tests/test_book_images.js`、`tests/test_book_image_import.js`、`tests/browser_book_images.cjs`：Markdown 解析、稳定 ID、导入/显示、AI 引用、缺图/远程占位、360px |
+| 完整恢复 | `tests/test_restore_runtime.js`：summarize/buildPlan/租约/applyLocalStorage 回滚/规范化哈希与 counts 校验；`tests/browser_restore.cjs`：真实 Chromium 导出→恢复往返、坏包拒绝、跨标签页阻断、恢复闸门 |
+| 上传图归档 | `tests/test_book_image_upload.js`、`tests/test_upload_archive.js`：`upload:<hash>` 记录、内容去重、限额、聊天图入库与 AI 图索引 |
 | 子路径部署 | `browser_deploy_v2.cjs`：`/sub/` 下 content/vendor/review 资源与首页/复习中心 |
-| 全量 | `tests/run_all.js` 66 套；`scripts/verify-content.mjs` 不变 |
+| 全量 | `tests/run_all.js`；`scripts/verify-content.mjs` 不变 |
 
 ## 已知限制
 
-- 完整恢复仍未实现；V2 备份目前只能导出、预览和校验。
+- 恢复只做整包替换，不做合并；schema 1/2 备份不覆盖教材图片（现有图片保留）。
+- 写前备份依赖用户实际保存下载文件；恢复中断后需在恢复闸门重选备份文件。
 - 版本 1/2 备份的 counts 不包含 `bookImages`；这是兼容行为，不是缺失。
 - 超限 V2 数据、超限教材图片只能以 partial 导出；不静默截断或删除。
-- 教材图片单图 2MB、单册 10MB、总量 20MB；PDF/EPUB 抽图、用户上传图归档未实现。
+- 教材图片单图 2MB、单册 10MB、总量 20MB；PDF/EPUB 抽图未实现；用户上传图归档只支持当前打开的教材，跨教材同图不去重。
 - 模型没有视觉能力，只能依据图注和上下文按 ID 引用教材图，不能真正「看懂」图片内容。
 - 部署测试覆盖 V2 资源路径；未在所有真实静态托管/CDN 组合上逐项验证。
 - 跨标签页检测依赖 `GX_SYNC` 的 revision/marker；不是跨 localStorage/IndexedDB 的原子事务，也不保证 `gxbook.ch` 与 `gxbook.img` 的跨仓库原子快照。
