@@ -210,15 +210,15 @@
 - **状态**：已实现（2026-12-14，分支 `codex/v2-stage9.2`）
 - **决定**：
   - **接受范围**：只接受 `formatVersion:2` 且 `dataSchemaVersion` 1/2/3、校验器判定可整包恢复（`recoveryScope:'all'` / `fullReplacementEligible`）的备份；V1、partial、损坏或 4+ 一律拒绝，原数据不变。旧 `#impall` 旧格式入口保留不动。
-  - **整包替换、不合并**：清空“导出白名单覆盖的命名空间”（白名单键 + 动态前缀）后按备份行顺序写入；保留本机 `gx.key` / `gx.proxy`、`gx.sync.*` 和未知键；清理 `gx.sync.pending.*`。备份未包含的来源（如 schema 1/2 没有 `bookImages`）保持现状并在摘要中说明。
-  - **写前备份**：当前数据非空时必须先通过完整导出下载一份当前备份，用户勾选确认后才能恢复；不把当前数据复制进 IndexedDB（避免图片体积翻倍撞配额）。
+  - **整包替换、不合并**：清空“导出白名单覆盖的命名空间”（白名单键 + 动态前缀）后按备份行顺序写入；保留本机 `gx.key` / `gx.proxy`、`gx.sync.*` 和未知键；清理 `gx.sync.pending.*`。备份未包含的来源（如 schema 1/2 没有 `bookImages`）保持现状并在摘要中说明。导出只含 `gx.cfg` 的 prov/model；恢复时把本机 `gx.cfg` 的 key/base 等未导出字段合并回新配置，避免丢 API Key；写后校验仍按导出规则只比较 prov/model。
+  - **写前备份**：当前数据非空时必须先通过完整导出下载一份当前备份，用户勾选确认后才能恢复；下载时记录数据哈希，确认恢复前重新 `collect()` 复算，若期间数据变化则要求重新下载写前备份。不把当前数据复制进 IndexedDB（避免图片体积翻倍撞配额）。
   - **隔离与闸门**：恢复前写 `gx.sync.restore` 租约和 `gxrestore.log` 日志；租约存在时 `GX_SYNC` 阻断本页与其他标签页的正常写入；`siteReady` 顶部进入恢复闸门，`openLaunch` / `ask` / `goView` 复查。恢复前用 BroadcastChannel 探测其他标签页，要求关闭。
   - **写入与回滚**：IndexedDB `gxbook`（`ch`/`img`）和 `gxvid`（`vid`）用单事务 `replaceAll`（put 全部 → 删备份里没有的旧记录，失败自动回滚）；localStorage 用同步清除 + 按顺序写入，失败时用内存快照回滚。写入失败保留租约/日志，下次启动进入恢复模式，可重选同一文件重试或导入写前备份回滚。
   - **写后校验**：重新 `GXFullExport.collect()`，`RestoreRuntime.verifyRestored()` 比较 counts 与规范化数据哈希（只比较备份包含的来源）；通过后清除租约/日志并重载。
   - **数据边界**：`dataSchemaVersion` 仍为 3；新增 IndexedDB `gxrestore`（仅 `log`，不进导出/备份）；`gx.sync.restore` 属 `gx.sync.*`，不进备份；不新增 `gxv2.*` 键。
 - **原因**：D-008/D-018 一直缺少完整恢复运行时，用户换设备只能导出不能恢复；阶段 9 路线要求迁移/回滚方案。恢复不依赖试点数据，是 9.2 最优先的安全项。
 - **已知限制**：写前备份依赖用户实际保存文件；跨标签页阻断依赖 BroadcastChannel + 租约；schema 1/2 备份不覆盖教材图片；恢复期间若浏览器强制退出，需在恢复闸门重新选择备份文件。
-- **验证**：全量 jsdom 69/69 通过（329.0 秒）；浏览器 9 套通过（原 8 套 + `browser_restore.cjs` 5 个场景）；`scripts/verify-content.mjs`、`git diff --check` 通过。代码/测试提交 `41dcd9a`（分支 `codex/v2-stage9.2`）。
+- **验证**：全量 jsdom 69/69 通过（327.7 秒）；浏览器 9 套通过（原 8 套 + `browser_restore.cjs` 7 个场景）；`scripts/verify-content.mjs`、`git diff --check` 通过。代码/测试提交 `41dcd9a`（分支 `codex/v2-stage9.2`），审查修复随后的修复提交。
 
 ### D-023 阶段 9.2c 用户上传图归档
 
@@ -226,7 +226,7 @@
 - **决定**：
   - **入口**：聊天待发送缩略图工具条与已发送消息图片下方都可「存入图库」；需要当前打开教材（当前章明确则绑定 `chapterId`，否则 `file` 用当前教材、`chapterId:''` 书级）。
   - **记录**：不改 `gxbook.img` 字段；`source:'upload:<hash>'`，`hash` 用 `BookImages.uploadHash()`（优先 SHA-256，回退 FNV-1a 16 位 hex），`id` 仍由 `imageId(file, source)` 确定性生成；同一教材内同图按 id 去重；图注必填（≤200 字）。
-  - **限制**：沿用单图 2MB / 单册 10MB / 总量 20MB，写入前检查并提示；不升 `dataSchemaVersion`（仍为 3）；不改 V1 `gx.*`。
+  - **限制**：沿用单图 2MB / 单册 10MB / 总量 20MB；单册按当前教材记录统计，全库总量由 `IDB.imgTotalBytes()` 统计后传入 `uploadLimitError()`；写入前检查并提示；不升 `dataSchemaVersion`（仍为 3）；不改 V1 `gx.*`。
   - **缓存**：写入后刷新 `BOOK_IMG_CACHE`，上传图立即进入 `imageIndexText()` 的教材图索引，AI 可按 `〔图:<ID>〕` 引用。
 - **原因**：D-020 要“必须看图时请用户上传教材图或拍照”；聊天图此前只以 base64 存在消息里，不能被图索引引用，也不能随图库一起管理。
 - **已知限制**：没有当前教材时拒绝归档；跨教材同图不去重；PDF/EPUB 抽图仍不做。

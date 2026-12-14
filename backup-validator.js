@@ -374,7 +374,7 @@
     });
   }
 
-  function validateValueShape(key, value, path, result) {
+  function validateValueShape(key, value, path, result, strictConfig) {
     if ((key === 'gx.msgs' || key.startsWith('gx.msgs.') || key === 'gx.chat'
       || key.startsWith('gx.chat.log.') || key === 'gx.cards') &&
       (!Array.isArray(value) || !value.every(record))) {
@@ -392,6 +392,17 @@
       ['gx.cfg', 'gx.myps', 'gx.pm', 'gx.me', 'gx.avatars', 'gx.stats'].includes(key)) &&
       value !== null && !jsonObject(value)) {
       result.errors.push(error('invalidValueType', path, '进度、偏好和配置必须是 JSON 对象'));
+    }
+    /* V2 完整导出只保留 gx.cfg 的 prov/model；其他字段会在重收集时被剥离，
+       必须在校验阶段拒绝，避免“校验通过→写入→写后复算失败”。 */
+    if (strictConfig && key === 'gx.cfg' && value !== null && jsonObject(value)) {
+      Object.keys(value).forEach(function (name) {
+        if (name !== 'prov' && name !== 'model') {
+          result.errors.push(error('invalidConfigField', path + '.' + name, 'gx.cfg 只允许 prov 和 model'));
+        } else if (typeof value[name] !== 'string') {
+          result.errors.push(error('invalidConfigField', path + '.' + name, 'gx.cfg 的 prov/model 必须是字符串'));
+        }
+      });
     }
     if (key === 'gxv2.profile' && value !== null) {
       if (!jsonObject(value)) {
@@ -445,7 +456,7 @@
         continue;
       }
       const value = sanitizeValue(row.value, path + '.value', result, stripCredentials);
-      validateValueShape(row.key, value, path + '.value', result);
+      validateValueShape(row.key, value, path + '.value', result, source === 'v2');
       output.push({ key: row.key, value });
     }
     if (source === 'v2' && result.unresolved.length) {
@@ -467,6 +478,10 @@
       if (!record(row) || typeof row.id !== 'string' || typeof row.file !== 'string'
         || typeof row.title !== 'string' || typeof row.txt !== 'string') {
         result.errors.push(error('invalidChapter', path, '章节字段类型不正确'));
+        return;
+      }
+      if (!row.id || !row.file) {
+        result.errors.push(error('invalidChapter', path, '章节 id 和 file 不能为空'));
         return;
       }
       if (ids.has(row.id)) {
@@ -495,6 +510,10 @@
       if (!record(row) || typeof row.id !== 'string' || !Array.isArray(row.items)
         || !row.items.every(record)) {
         result.errors.push(error('invalidVideoCollection', path, '网课合集结构不正确'));
+        return;
+      }
+      if (!row.id) {
+        result.errors.push(error('invalidVideoCollection', path + '.id', '网课合集 ID 不能为空'));
         return;
       }
       if (ids.has(row.id)) {

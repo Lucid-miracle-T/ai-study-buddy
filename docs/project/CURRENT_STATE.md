@@ -121,10 +121,11 @@
 - `book-images.js`：新增 `UPLOAD_PREFIX`、`uploadSource()`、`isUploadSource()`、`uploadHash()`（SHA-256，回退 FNV-1a 16 位）、`makeUploadRecord()`、`uploadLimitError()`；记录字段不变，不升 schema。
 - 文档：`docs/project/DECISIONS.md`（D-022、D-023）、`docs/architecture/DATA_SAFETY.md`、`docs/project/ROADMAP.md`、新增 `docs/project/PILOT_LOG.md`、`docs/project/TEXTBOOK_IMPORT.md`。
 - 测试：
-  - 新增 `tests/test_restore_runtime.js`（13 项）、`tests/test_book_image_upload.js`（14 项）、`tests/test_upload_archive.js`（15 项 jsdom 集成）、`tests/browser_restore.cjs`（5 个 Chromium 场景：完整往返、拒绝坏备份、跨标签页阻断、中断闸门与恢复模式、空库跳过写前备份）。
+  - 新增 `tests/test_restore_runtime.js`（13 项）、`tests/test_book_image_upload.js`（15 项）、`tests/test_upload_archive.js`（16 项 jsdom 集成）、`tests/browser_restore.cjs`（7 个 Chromium 场景：完整往返、拒绝坏备份、跨标签页阻断、中断闸门与恢复模式、空库跳过写前备份、写前备份后数据变化需重新下载、备份无 gx.cfg 时保留本机配置）。
   - `tests/test_backup_whitelist_audit.js` 更新：`gxrestore.log` 纳入 IndexedDB 清单并断言不进导出。
-  - 全量 jsdom **69/69 通过（329.0 秒）**；浏览器 9 套通过（原 8 套 + `browser_restore`）；`scripts/verify-content.mjs`、`git diff --check` 通过。
+  - 全量 jsdom **69/69 通过（327.7 秒）**；浏览器 9 套通过（原 8 套 + `browser_restore`）；`scripts/verify-content.mjs`、`git diff --check` 通过。
   - 修复的集成 bug：空库时 `GXFullExport.collect()` 仍返回空数组字段，`Object.keys(snapshot.data).length` 判断失效；`downloadPreRestoreBackup()` 改为检查四个数据数组是否全为空。
+  - 只读审查后修复：① 恢复保留本机 `gx.cfg` 的 `key`/`base` 等未导出字段（导出只含 prov/model），合并回新配置；② 上传图限额改用 `IDB.imgTotalBytes()` 统计全库总量，跨教材 20MB 上限生效；③ 校验器与导出器重收集规则对齐：V2 `gx.cfg` 只允许字符串 `prov`/`model`，章节 `id`/`file` 和网课 `id` 不能为空；④ 恢复闸门确认前也探测其他标签页；⑤ 写前备份下载后记录数据哈希，确认恢复前复算，数据变化则要求重新下载写前备份。
 
 ## 当前架构事实
 
@@ -145,7 +146,7 @@
 
 ## 测试与验证
 
-- 全量 jsdom 测试 **69/69 通过，用时 329.0 秒**（2026-12-14，阶段 9.2 后最终运行）。
+- 全量 jsdom 测试 **69/69 通过，用时 327.7 秒**（2026-12-14，阶段 9.2 后最终运行）。
 - 本轮新增覆盖：偏好卡片保存后自动收起、✕ / 点外部 / Esc 关闭、手机 `#mfPre` toggle；断网失败后提问保留、错误气泡「重试这条」、重试只发一次且不重复插入用户消息；SVG 提示词与 DOMPurify 清洗配置的源码断言；D-020 后新增「默认不画图 / 禁止函数曲线」源码断言，以及 `md(...,{figNote:true})` 才带 AI 图注、用户消息和教材渲染不带的边界断言。`test_syminsert` 的源码定位改为匹配 `function md(src`，兼容新签名。
 - SVG 清洗实测（DOMPurify 3.1.6 + jsdom）：`svg/defs/marker/rect/text/line` 保留，`script/foreignObject/image/a/style/href/xlink:href` 被移除。
 - 本轮浏览器冒烟：桌面 1280×900 偏好三种关闭方式与 `.svgfig` 管线通过；手机 360×800 正文 14px、`#homebar` 单行（≤48px）、偏好面板限高（316px）、`#mfPre` 二次点击关闭、页面无横向溢出；D-020 图注边界通过（AI 消息带 `svgnote`，用户消息与教材渲染不带），六套浏览器回归全部通过。

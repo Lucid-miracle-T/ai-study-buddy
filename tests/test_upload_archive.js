@@ -6,6 +6,7 @@ const withSite = require('./site-fixture');
 
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH9QAAAAASUVORK5CYII=';
 const PNG2 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+bH9QAAAAASUVORK5CYII=';
+const PNG3 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cH9QAAAAASUVORK5CYII=';
 
 function makeStore(map) {
   const request = value => {
@@ -202,7 +203,16 @@ function installIDB(win) {
   ok(rows.length === 2, '已发送消息的图也能归档');
   ok(rows.some(r => r.caption === '题图二'), '第二张图的图注写入');
 
-  // 5) 没有当前教材时拒绝并提示
+  // 5) 全库总量上限（跨教材）由 IDB.imgTotalBytes 提供
+  await ev('window.__origTotal=IDB.imgTotalBytes; IDB.imgTotalBytes=function(){return Promise.resolve(BookImages.MAX_TOTAL_BYTES-10)}');
+  promptValue = '题图三';
+  await ev('archiveUploadImage(' + JSON.stringify(PNG3) + ', "题目")');
+  rows = await ev('IDB.imgForFile("book.md")');
+  ok(rows.length === 2 && /全部教材图片已到 20MB 上限/.test(doc.body.textContent),
+    '全库总量超过 20MB 时拒绝写入');
+  await ev('IDB.imgTotalBytes=window.__origTotal');
+
+  // 6) 没有当前教材时拒绝并提示
   promptValue = '题图三';
   ev('curCh=null; CTX=[]');
   const beforeNoTarget = (await ev('IDB.imgForFile("book.md")')).length;

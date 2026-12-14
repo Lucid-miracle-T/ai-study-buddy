@@ -43,7 +43,9 @@
 
 - **接受范围**：只接受 `formatVersion:2`、`dataSchemaVersion` 1/2/3 且校验器判定可整包恢复（`recoveryScope:'all'`）的备份；V1、partial、损坏或 4+ 拒绝，原数据不变。
 - **流程**：选文件 → `validateBackup()` 预检 → 摘要/警告 → BroadcastChannel 探测其他标签页 → 强制下载当前数据备份（当前无数据时跳过）→ 写 `gx.sync.restore` 租约与 `gxrestore.log` → 写新记录并清理旧记录 → `GXFullExport.collect()` 重收集 → `RestoreRuntime.verifyRestored()` 复算 counts 与规范化哈希 → 清租约/日志并重载。
-- **替换边界**：清空导出白名单覆盖的命名空间后按备份行顺序写入；保留 `gx.key`、`gx.proxy`、`gx.sync.*` 和未知键；清理 `gx.sync.pending.*`。备份未包含的来源（如 schema 1/2 没有 `bookImages`）保持现状并提示。
+- **替换边界**：清空导出白名单覆盖的命名空间后按备份行顺序写入；保留 `gx.key`、`gx.proxy`、`gx.sync.*` 和未知键；清理 `gx.sync.pending.*`。备份未包含的来源（如 schema 1/2 没有 `bookImages`）保持现状并提示。`gx.cfg` 只从备份恢复 `prov`/`model`，本机 `key`/`base` 等未导出字段合并保留。
+- **写前备份新鲜度**：下载写前备份时记录数据哈希；确认恢复前重新 `collect()` 复算，若期间本地数据变化则要求重新下载写前备份。
+- **校验规则对齐**：校验器对 V2 只接受 `gx.cfg` 的字符串 `prov`/`model`、非空章节 `id`/`file` 和非空网课 `id`，与导出器重收集规则一致，避免写入后才在写后复算失败。
 - **IndexedDB**：`gxbook` 的 `ch`/`img` 与 `gxvid` 的 `vid` 使用单事务 `replaceAll`（put 全部 → 删除备份里没有的旧记录；事务失败自动回滚）。
 - **闸门**：租约或损坏租约存在时，`siteReady` 顶部显示恢复闸门，阻断课堂入口与正常写入；`openLaunch` / `ask` / `goView` 复查。恢复失败保留租约与 `failed` 日志，下次启动可重选同一文件重试，或选择写前备份回滚。
 - **跨标签页**：恢复前探测并要求关闭其他标签页；恢复期间 `GX_SYNC` 在写路径检查租约，阻断其他标签页的 localStorage 与 IDB 写入。

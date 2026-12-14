@@ -467,6 +467,22 @@ async function rehash(doc) {
   await expectError({ app: 'ai-study-buddy', formatVersion: 2, dataSchemaVersion: 1 }, 'missingRequiredField');
   await expectError({ app: 'ai-study-buddy', formatVersion: 2, dataSchemaVersion: 1, data: BigInt(1) }, 'invalidJson');
 
+  /* 阶段 9.2：校验器必须与导出器重收集规则一致，避免“校验通过→写入→写后复算失败”。 */
+  const cfgExtra = fixtureData();
+  cfgExtra.localStorage.find(row => row.key === 'gx.cfg').value = {
+    prov: 'custom', model: 'fixture-model', base: 'https://api.example/v1'
+  };
+  await expectError(await makeV2(cfgExtra), 'invalidConfigField');
+  const cfgBadType = fixtureData();
+  cfgBadType.localStorage.find(row => row.key === 'gx.cfg').value = { prov: 'custom', model: 123 };
+  await expectError(await makeV2(cfgBadType), 'invalidConfigField');
+  const emptyChapterFile = fixtureData();
+  emptyChapterFile.bookChapters = [{ id: '#0', file: '', title: 'x', level: 1, txt: '正文' }];
+  await expectError(await makeV2(emptyChapterFile), 'invalidChapter');
+  const emptyVideoId = fixtureData();
+  emptyVideoId.videoCollections = [{ id: '', title: 'x', url: '', items: [] }];
+  await expectError(await makeV2(emptyVideoId), 'invalidVideoCollection');
+
   console.log('通过：V1/V2 格式、双哈希、canonical JSON、counts、coverage、键名、引用、附件、凭证和大小验证');
 })().catch(error => {
   console.error(error);

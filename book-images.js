@@ -300,7 +300,7 @@
   }
 
   /* 校验新增一张图后是否超出单册或全局容量上限；未超限返回 null。 */
-  function uploadLimitError(existingRecords, file, bytes) {
+  function uploadLimitError(existingRecords, file, bytes, totalBytes) {
     const list = Array.isArray(existingRecords) ? existingRecords : [];
     const targetFile = text(file, MAX_FILE);
     const add = typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
@@ -316,6 +316,8 @@
       total += size;
       if (targetFile && text(record.file, MAX_FILE) === targetFile) fileTotal += size;
     }
+    /* 全库总量可由调用方传入（imgTotalBytes），否则按传入记录估算。 */
+    if (typeof totalBytes === 'number' && Number.isFinite(totalBytes) && totalBytes >= 0) total = totalBytes;
     if (fileTotal + add > MAX_BOOK_BYTES) return 'book_limit';
     if (total + add > MAX_TOTAL_BYTES) return 'total_limit';
     return null;

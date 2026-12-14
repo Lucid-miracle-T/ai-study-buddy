@@ -7664,7 +7664,8 @@ async function archiveUploadImage(dataUrl,defaultCaption){
     if(await IDB.imgGet(id)){toast('这张图已经在图库里了');return}
     const info=BookImages.dataUrlInfo(dataUrl);
     if(!info){toast('图片格式不支持');return}
-    const limitErr=BookImages.uploadLimitError(existing,target.file,info.bytes);
+    const totalBytes=await IDB.imgTotalBytes();
+    const limitErr=BookImages.uploadLimitError(existing,target.file,info.bytes,totalBytes);
     if(limitErr){toast(limitErr==='book_limit'?'这本教材的图片已到 10MB 上限':'全部教材图片已到 20MB 上限');return}
     const built=BookImages.makeUploadRecord({file:target.file,chapterId:target.chapterId,
       caption:caption,dataUrl:dataUrl,width:null,height:null,hash:hash});
@@ -8065,7 +8066,7 @@ const RESTORE_BC=(function(){
   }
   return {probe:probe};
 })();
-const RESTORE_ST={rawDoc:null,validation:null,summary:null,plan:null,preDone:false,empty:false,busy:false};
+const RESTORE_ST={rawDoc:null,validation:null,summary:null,plan:null,preDone:false,empty:false,busy:false,preHash:null};
 function restoreToolsReady(){
   return new Promise(function(resolve,reject){
     let n=0;
@@ -8081,6 +8082,11 @@ function restoreList(el,lines){
   el.replaceChildren();
   lines.forEach(function(line){const li=document.createElement('li');li.textContent=line;el.append(li)});
   el.hidden=!lines.length;
+}
+function restoreDataEmpty(data){
+  return ['localStorage','bookChapters','bookImages','videoCollections'].every(function(k){
+    return !Array.isArray(data&&data[k])||data[k].length===0;
+  });
 }
 function restoreSummaryLines(summary,plan){
   const b=summary.backup||{};
@@ -8130,7 +8136,7 @@ async function handleRestoreFile(file){
   if(!file)return;
   const status=$('full-restore-status'), summaryEl=$('full-restore-summary');
   RESTORE_ST.rawDoc=RESTORE_ST.validation=RESTORE_ST.summary=RESTORE_ST.plan=null;
-  RESTORE_ST.preDone=false;RESTORE_ST.empty=false;
+  RESTORE_ST.preDone=false;RESTORE_ST.empty=false;RESTORE_ST.preHash=null;
   const ack=$('full-restore-ack');if(ack)ack.checked=false;
   syncRestoreConfirm();
   const dl=$('full-restore-download');if(dl)dl.disabled=false;
@@ -8153,36 +8159,50 @@ async function handleRestoreFile(file){
 }
 async function downloadPreRestoreBackup(){
   const status=$('full-restore-status');
+  RESTORE_ST.preHash=null;
   try{
     await restoreToolsReady();
     if(status)status.textContent='正在读取当前数据并生成备份…';
     const snapshot=await window.GXFullExport.collect();
     const data=snapshot.data||{};
-    const noData=['localStorage','bookChapters','bookImages','videoCollections'].every(function(k){
-      return !Array.isArray(data[k])||data[k].length===0;
-    });
-    if(noData){
-      RESTORE_ST.empty=true;RESTORE_ST.preDone=true;
+    if(restoreDataEmpty(data)){
+      RESTORE_ST.empty=true;RESTORE_ST.preDone=true;RESTORE_ST.preHash='';
       if(status)status.textContent='当前没有可备份的数据，无需下载。请勾选确认后恢复。';
       syncRestoreConfirm();return;
     }
     if(snapshot.suspicious){
-      RESTORE_ST.preDone=false;
+      RESTORE_ST.preDone=false;RESTORE_ST.preHash=null;
       if(status)status.textContent='当前数据疑似包含凭证，无法生成恢复前备份；恢复已中止。请先检查记录。';
       syncRestoreConfirm();return;
     }
+    const hash=await window.GXFullExport.sha256Canonical(data);
     const out=await window.GXFullExport.prepareFile(snapshot);
     const url=URL.createObjectURL(out.blob);
     const a=document.createElement('a');a.href=url;a.download=out.filename;document.body.append(a);
     try{a.click()}finally{a.remove()}
     setTimeout(function(){URL.revokeObjectURL(url)},30000);
+    RESTORE_ST.empty=false;
+    RESTORE_ST.preHash=hash;
     RESTORE_ST.preDone=true;
     if(status)status.textContent='已发起当前数据备份下载（'+out.filename+'）。请确认已保存，然后勾选确认。';
     syncRestoreConfirm();
   }catch(e){
-    RESTORE_ST.preDone=false;syncRestoreConfirm();
+    RESTORE_ST.preDone=false;RESTORE_ST.preHash=null;syncRestoreConfirm();
     if(status)status.textContent='生成当前数据备份失败：'+((e&&e.message)||e);
   }
+}
+/* 写前备份下载后用户可能继续使用页面；确认恢复前必须确认当前数据仍与写前快照一致。 */
+async function preRestoreSnapshotCurrent(){
+  if(!RESTORE_ST.preDone)return false;
+  try{
+    const snapshot=await window.GXFullExport.collect();
+    const data=snapshot.data||{};
+    const empty=restoreDataEmpty(data);
+    if(RESTORE_ST.empty)return empty;
+    if(empty||!RESTORE_ST.preHash)return false;
+    const hash=await window.GXFullExport.sha256Canonical(data);
+    return hash===RESTORE_ST.preHash;
+  }catch(e){return false}
 }
 function clearRestorePendingMarkers(){
   try{
@@ -8200,10 +8220,31 @@ async function applyRestorePlan(plan,validation,onPhase){
   try{
     if(onPhase)onPhase('正在写入本地记录…');
     await RESTORE_LOG_DB.put({id:'current',phase:'writing',backupId:lease.backupId,dataHash:lease.dataHash,startedAt:started,updatedAt:new Date().toISOString()});
+    let localCfgRaw=null;
+    try{localCfgRaw=localStorage.getItem('gx.cfg')}catch(e){}
     window.RestoreRuntime.applyLocalStorage(localStorage,plan,{
       keyAllowed:window.AIStudyBackupValidator.keyAllowed,
       rawSet:GX_SYNC.rawSet,rawRemove:GX_SYNC.rawRemove
     });
+    /* 导出的 gx.cfg 只含 prov/model；本机 key/base 等未导出字段保留，导出字段以备份为准。 */
+    try{
+      let localCfg=null;
+      if(localCfgRaw!==null){try{localCfg=JSON.parse(localCfgRaw)}catch(e){localCfg=null}}
+      let writtenCfg=null;
+      try{writtenCfg=JSON.parse(localStorage.getItem('gx.cfg')||'null')}catch(e){writtenCfg=null}
+      const localObj=(localCfg&&typeof localCfg==='object'&&!Array.isArray(localCfg))?localCfg:null;
+      const writtenObj=(writtenCfg&&typeof writtenCfg==='object'&&!Array.isArray(writtenCfg))?writtenCfg:null;
+      const backupHasCfg=Array.isArray(plan.local&&plan.local.rows)&&plan.local.rows.some(function(r){return r&&r.key==='gx.cfg'});
+      if(!backupHasCfg){
+        /* 备份没有配置：保留本机整份 gx.cfg（写后校验会忽略这一行的差异）。 */
+        if(localObj)GX_SYNC.rawSet('gx.cfg',JSON.stringify(localObj));
+      }else{
+        const preserved={};
+        if(localObj)Object.keys(localObj).forEach(function(k){if(k!=='prov'&&k!=='model')preserved[k]=localObj[k]});
+        const merged=Object.assign({},preserved,writtenObj||{});
+        GX_SYNC.rawSet('gx.cfg',JSON.stringify(merged));
+      }
+    }catch(e){}
     const st=plan.stores||{};
     if((st.bookChapters&&st.bookChapters.replace)||(st.bookImages&&st.bookImages.replace)){
       if(onPhase)onPhase('正在写入教材章节与图片…');
@@ -8220,7 +8261,25 @@ async function applyRestorePlan(plan,validation,onPhase){
     if(onPhase)onPhase('正在校验恢复结果…');
     await RESTORE_LOG_DB.put({id:'current',phase:'verifying',backupId:lease.backupId,dataHash:lease.dataHash,startedAt:started,updatedAt:new Date().toISOString()});
     const snapshot=await window.GXFullExport.collect();
-    const verify=await window.RestoreRuntime.verifyRestored(validation,snapshot,{
+    /* 备份未包含 gx.cfg（或该行为 null）时保留本机配置会让 collect 多出 gx.cfg 行；
+       这属于本机凭证配置，不参与写后一致性比较。 */
+    let verifyValidation=validation;
+    try{
+      const data=validation.internal&&validation.internal.data;
+      const rows=data&&Array.isArray(data.localStorage)?data.localStorage:null;
+      const expectedCfg=rows?rows.filter(function(r){return r&&r.key==='gx.cfg'})[0]:null;
+      const ignoreCfg=!expectedCfg||expectedCfg.value===null;
+      if(ignoreCfg){
+        if(expectedCfg&&rows){
+          const filtered=Object.assign({},data,{localStorage:rows.filter(function(r){return !r||r.key!=='gx.cfg'})});
+          verifyValidation=Object.assign({},validation,{internal:Object.assign({},validation.internal,{data:filtered})});
+        }
+        if(snapshot&&snapshot.data&&Array.isArray(snapshot.data.localStorage)){
+          snapshot.data.localStorage=snapshot.data.localStorage.filter(function(r){return !r||r.key!=='gx.cfg'});
+        }
+      }
+    }catch(e){}
+    const verify=await window.RestoreRuntime.verifyRestored(verifyValidation,snapshot,{
       hashCanonical:window.AIStudyBackupValidator.hashCanonical,
       recomputeCounts:window.AIStudyBackupValidator.recomputeCounts
     });
@@ -8244,6 +8303,14 @@ async function startFullRestore(){
   RESTORE_ST.busy=true;syncRestoreConfirm();
   const dl=$('full-restore-download');if(dl)dl.disabled=true;
   try{
+    if(status)status.textContent='正在检查写前备份后本地数据是否变化…';
+    if(!(await preRestoreSnapshotCurrent())){
+      RESTORE_ST.preDone=false;RESTORE_ST.empty=false;RESTORE_ST.preHash=null;
+      const ack=$('full-restore-ack');if(ack)ack.checked=false;
+      RESTORE_ST.busy=false;if(dl)dl.disabled=false;syncRestoreConfirm();
+      if(status)status.textContent='本地数据在下载写前备份后发生了变化，请重新下载当前数据备份后再确认恢复。';
+      return;
+    }
     if(status)status.textContent='正在检查其他标签页…';
     const others=await RESTORE_BC.probe();
     if(others){
@@ -8309,6 +8376,12 @@ function showRestoreGate(){
     if(gateState.busy||!gateState.plan||!gateState.validation)return;
     gateState.busy=true;confirmBtn.disabled=true;
     try{
+      gstatus.textContent='正在检查其他标签页…';
+      const others=await RESTORE_BC.probe();
+      if(others){
+        gstatus.textContent='检测到其他打开本站在用的标签页。请关闭它们后重试，恢复已中止。';
+        gateState.busy=false;confirmBtn.disabled=false;return;
+      }
       await applyRestorePlan(gateState.plan,gateState.validation,function(phase){gstatus.textContent=phase});
       gstatus.textContent='恢复完成，校验一致。正在重新载入…';
       setTimeout(function(){location.reload()},700);
@@ -8326,7 +8399,7 @@ function showRestoreGate(){
     $('full-restore-status').textContent='请选择 V2 完整导出文件（.json）。';
     restoreList($('full-restore-summary'),[]);
     const ack=$('full-restore-ack');if(ack)ack.checked=false;
-    RESTORE_ST.plan=null;RESTORE_ST.preDone=false;RESTORE_ST.empty=false;syncRestoreConfirm();
+    RESTORE_ST.plan=null;RESTORE_ST.preDone=false;RESTORE_ST.empty=false;RESTORE_ST.preHash=null;syncRestoreConfirm();
     file.value='';file.click();
   };
   file.onchange=function(){const f=this.files&&this.files[0];if(f)handleRestoreFile(f)};
@@ -8336,7 +8409,7 @@ function showRestoreGate(){
   cancel.onclick=function(){
     if(RESTORE_ST.busy)return;
     panel.hidden=true;
-    RESTORE_ST.plan=null;RESTORE_ST.preDone=false;RESTORE_ST.empty=false;syncRestoreConfirm();
+    RESTORE_ST.plan=null;RESTORE_ST.preDone=false;RESTORE_ST.empty=false;RESTORE_ST.preHash=null;syncRestoreConfirm();
   };
 })();
 

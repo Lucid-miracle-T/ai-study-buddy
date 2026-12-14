@@ -216,6 +216,15 @@ function baseInput(extra) {
     assert.equal(B.uploadLimitError(records, 'new.md', 21), 'total_limit');
   });
 
+  await ok('uploadLimitError 可传入全库总量 totalBytes', () => {
+    const twoMb = dataOfBytes(2097150);
+    const one = [{ file: 'book.md', data: twoMb }];
+    /* 本册 2,097,150 + 100 小于 10MB；全库总量由第 4 个参数给出 */
+    assert.equal(B.uploadLimitError(one, 'book.md', 100, B.MAX_TOTAL_BYTES - 50), 'total_limit');
+    assert.equal(B.uploadLimitError(one, 'book.md', 100, B.MAX_TOTAL_BYTES - 100), null);
+    assert.equal(B.uploadLimitError(one, 'book.md', 100, 0), null);
+  });
+
   await ok('uploadLimitError 安全忽略无效记录', () => {
     const valid = dataOfBytes(21);
     const records = [

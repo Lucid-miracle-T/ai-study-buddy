@@ -447,7 +447,14 @@ async function assertRestoredMatches(page, backup, label) {
   const expectedKeys = new Set(expectedRows.map(row => row.key));
   for (const row of expectedRows) {
     assert.ok(rawMap.has(row.key), label + ': missing restored key ' + row.key);
-    assert.deepEqual(JSON.parse(rawMap.get(row.key)), row.value, label + ': value mismatch for ' + row.key);
+    const actual = JSON.parse(rawMap.get(row.key));
+    if (row.key === 'gx.cfg') {
+      /* 导出的 gx.cfg 只含 prov/model；恢复后保留本机 key/base 等未导出字段。 */
+      const pick = value => ({ prov: value && value.prov, model: value && value.model });
+      assert.deepEqual(pick(actual), pick(row.value), label + ': value mismatch for gx.cfg');
+    } else {
+      assert.deepEqual(actual, row.value, label + ': value mismatch for ' + row.key);
+    }
   }
   const allKeys = [...rawMap.keys()];
   const managed = await page.evaluate(
@@ -521,6 +528,7 @@ async function roundTrip(browser, assets) {
       key: localStorage.getItem('gx.key'),
       proxy: localStorage.getItem('gx.proxy'),
       unknown: localStorage.getItem('gx.unknown'),
+      cfg: localStorage.getItem('gx.cfg'),
       rev: localStorage.getItem('gx.sync.rev'),
       restore: localStorage.getItem('gx.sync.restore'),
       oldLog: localStorage.getItem('gx.chat.log.old'),
@@ -530,6 +538,13 @@ async function roundTrip(browser, assets) {
     assert.equal(extras.key, JSON.stringify(CURRENT_LOCAL['gx.key']));
     assert.deepEqual(JSON.parse(extras.proxy), CURRENT_LOCAL['gx.proxy']);
     assert.equal(extras.unknown, JSON.stringify(CURRENT_LOCAL['gx.unknown']));
+    const restoredCfg = JSON.parse(extras.cfg);
+    assert.equal(restoredCfg.prov, 'custom', 'gx.cfg prov should come from backup');
+    assert.equal(restoredCfg.model, 'fixture-model', 'gx.cfg model should come from backup');
+    assert.equal(restoredCfg.key, 'current-secret-key', 'gx.cfg local API key should be preserved');
+    assert.equal(restoredCfg.base, 'https://localhost/current', 'gx.cfg local base should be preserved');
+    assert.deepEqual(restoredCfg.extra, { connectionKey: 'current-nested-secret' },
+      'gx.cfg local non-exported fields should be preserved');
     assert.ok(extras.rev, 'gx.sync.rev should remain present');
     assert.equal(extras.restore, null, 'restore lease should be cleared');
     assert.equal(extras.oldLog, null, 'old whitelisted key gx.chat.log.old should be deleted');
@@ -790,6 +805,109 @@ async function emptyPreBackup(browser, assets) {
   }
 }
 
+/* Scenario 6: data changes after pre-restore backup download -> confirm must be rejected until re-download. */
+async function preBackupStale(browser, assets) {
+  const base = 'https://restore-stale.study.test/';
+  const { context, page, errors, dialogs } = await openContext(browser, base, assets);
+  try {
+    await replaceSeed(page, { storage: ALLOWED, chapters: BOOKS, images: BOOK_IMAGES, collections: VIDEOS });
+    const backup = await exportAndDownload(page);
+    await replaceSeed(page, {
+      storage: { ...CURRENT_STORAGE, ...CURRENT_LOCAL },
+      chapters: CURRENT_BOOKS, images: CURRENT_IMAGES, collections: CURRENT_VIDEOS
+    });
+
+    await page.locator('#full-restore-start').click();
+    await page.locator('#full-restore-file').setInputFiles({
+      name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(backup.raw)
+    });
+    await waitText(page, '#full-restore-status', /校验通过/);
+    await downloadPreRestoreBackup(page);
+    await page.locator('#full-restore-ack').check();
+    assert.equal(await page.locator('#full-restore-confirm').isDisabled(), false);
+
+    /* 下载写前备份后继续使用页面，改变一项白名单数据 */
+    await page.evaluate(() => { localStorage.setItem('gx.pref', JSON.stringify('改动后的偏好')); });
+    await page.locator('#full-restore-confirm').click();
+    await waitText(page, '#full-restore-status', /发生了变化/);
+    const afterStale = await page.evaluate(() => ({
+      pref: localStorage.getItem('gx.pref'),
+      curMsgs: localStorage.getItem('gx.msgs.cur.md'),
+      ack: document.getElementById('full-restore-ack').checked,
+      confirmDisabled: document.getElementById('full-restore-confirm').disabled
+    }));
+    assert.equal(JSON.parse(afterStale.pref), '改动后的偏好', 'stale confirm must not write backup');
+    assert.ok(afterStale.curMsgs, 'stale confirm must leave current data untouched');
+    assert.equal(afterStale.ack, false, 'ack should reset after stale pre-backup');
+    assert.equal(afterStale.confirmDisabled, true, 'confirm should be disabled until re-download');
+
+    /* 重新下载写前备份（包含改动后的偏好）后恢复成功 */
+    const redownload = await downloadPreRestoreBackup(page);
+    const preLocal = new Map(redownload.output.data.localStorage.map(row => [row.key, row.value]));
+    assert.equal(preLocal.get('gx.pref'), '改动后的偏好', 're-downloaded pre-backup should include latest change');
+    await page.locator('#full-restore-ack').check();
+    await confirmAndReload(page, '#full-restore-confirm', '#full-restore-status');
+    await assertRestoredMatches(page, backup.output, 'stale-redownload');
+    assert.equal(await page.evaluate(() => localStorage.getItem('gx.sync.restore')), null);
+    await assertEmptyRestoreLog(page, 'stale-redownload');
+    assert.deepEqual(errors, []);
+    assert.deepEqual(dialogs, []);
+  } finally {
+    await context.close();
+  }
+}
+
+/* Scenario 7: backup without gx.cfg keeps the device's local config (including API key). */
+async function backupWithoutCfg(browser, assets) {
+  const base = 'https://restore-nocfg.study.test/';
+  const { context, page, errors, dialogs } = await openContext(browser, base, assets);
+  try {
+    const noCfg = { ...ALLOWED };
+    delete noCfg['gx.cfg'];
+    await replaceSeed(page, { storage: noCfg, chapters: BOOKS, images: BOOK_IMAGES, collections: VIDEOS });
+    const backup = await exportAndDownload(page);
+    assert.equal(backup.output.data.localStorage.some(row => row.key === 'gx.cfg'), false,
+      'fixture backup should not contain gx.cfg');
+
+    await replaceSeed(page, {
+      storage: { ...CURRENT_STORAGE, ...CURRENT_LOCAL },
+      chapters: CURRENT_BOOKS, images: CURRENT_IMAGES, collections: CURRENT_VIDEOS
+    });
+    await page.locator('#full-restore-start').click();
+    await page.locator('#full-restore-file').setInputFiles({
+      name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(backup.raw)
+    });
+    await waitText(page, '#full-restore-status', /校验通过/);
+    await downloadPreRestoreBackup(page);
+    await page.locator('#full-restore-ack').check();
+    await confirmAndReload(page, '#full-restore-confirm', '#full-restore-status');
+
+    const snap = await rawSnapshot(page);
+    const rawMap = new Map(snap.storage);
+    const expectedRows = backup.output.data.localStorage;
+    for (const row of expectedRows) {
+      assert.ok(rawMap.has(row.key), 'nocfg: missing restored key ' + row.key);
+      assert.deepEqual(JSON.parse(rawMap.get(row.key)), row.value, 'nocfg: value mismatch for ' + row.key);
+    }
+    const managed = await page.evaluate(
+      keys => keys.filter(key => window.AIStudyBackupValidator.keyAllowed(key)), [...rawMap.keys()]);
+    assert.deepEqual(managed.filter(key => key !== 'gx.cfg').sort(), expectedRows.map(row => row.key).filter(key => key !== 'gx.cfg').sort(),
+      'nocfg: unexpected exported-whitelist keys remain');
+    const cfg = JSON.parse(rawMap.get('gx.cfg'));
+    assert.equal(cfg.prov, 'custom', 'nocfg: local cfg prov should be kept');
+    assert.equal(cfg.model, 'before-model', 'nocfg: local cfg model should be kept');
+    assert.equal(cfg.key, 'current-secret-key', 'nocfg: local API key should be kept');
+    assert.equal(cfg.base, 'https://localhost/current', 'nocfg: local base should be kept');
+    assert.deepEqual(cfg.extra, { connectionKey: 'current-nested-secret' });
+    assert.equal(await page.evaluate(() => localStorage.getItem('gx.sync.restore')), null);
+    await assertEmptyRestoreLog(page, 'nocfg');
+    assert.deepEqual(errors, []);
+    assert.deepEqual(dialogs, []);
+  } finally {
+    await context.close();
+  }
+}
+
 (async () => {
   const assets = await loadAssets();
   const browser = await chromium.launch({ headless: true });
@@ -799,7 +917,9 @@ async function emptyPreBackup(browser, assets) {
       ['拒绝坏备份', rejectBadBackups],
       ['跨标签页阻断', crossTabBlock],
       ['中断闸门与恢复模式', interruptedGate],
-      ['无当前数据时跳过写前备份', emptyPreBackup]
+      ['无当前数据时跳过写前备份', emptyPreBackup],
+      ['写前备份后数据变化需重新下载', preBackupStale],
+      ['备份无 gx.cfg 时保留本机配置', backupWithoutCfg]
     ];
     let failed = 0;
     for (const [name, run] of scenarios) {
