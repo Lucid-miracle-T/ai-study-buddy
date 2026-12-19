@@ -1,5 +1,19 @@
 # AI Study Buddy V2 当前状态
 
+## 2026-12-19：StudyThread · 学脉首轮整改（独立候选分支）
+
+- 远端开发基线：`codex/v2-stage9.2`，`e28f190a404c1176a1cea628ebf08c0831000170`；整改分支 `refactor/studythread-ts-foundation`，类型代码提交 `033aa294f04af7809c61272355ce30daabec0a4f`。
+- 本轮执行在 GitHub 接口及按 blob SHA 校验的隔离文件快照中完成，因 Git 直连证书问题未使用本机 worktree；不代表 Windows 本机的未推送内容已同步。
+- 修改：教学协议 JSDoc 严格检查、纯类型合同及正负类型/运行时测试；开发专用 TypeScript 5.9.3 锁文件；README、AGENTS、CLAUDE、CONTRIBUTING 与本状态记录。没有根 package.json 或新运行时依赖，没有构建产物。
+- 不改变静态站入口、部署地址、PWA、存储键、schema 3 导出、恢复运行时和教材内容。没有访问真实学习数据；恢复测试使用合成数据和隔离浏览器。
+- 新旧协议回归：原有四套核心脚本均退出 0；整改版同四套退出 0（协议 12 个测试项，新增 4 项）。严格 typecheck 退出 0，七组枚举双向类型一致性断言通过。
+- 独立审查：1474 组新旧协议差分全部一致；无 P0/P1；补齐枚举漂移检测与 README 恢复说明。旧协议容许稀疏数组属于历史行为，暂未收紧。
+- 测试环境：Node 24.24.0、npm 11.21.3、jsdom 26.1.0、fake-indexeddb 6.2.2。浏览器初次使用 Playwright 1.51.1 / Chromium 134，多个脚本遇到 CSP 禁止 eval（基线同样存在）；换用 Playwright 1.56.1 / Chromium 141.0.7390.37 后整改版 9/9 个脚本通过，未修改 CSP。完整恢复 7 场景通过；完整数据导出 9 场景通过。
+- 全量 Node 测试（`node tests/run_all.js`）：基线及整改版均 68/69，退出码均 1，各耗时 342.7 秒；相同的唯一失败是 `test_local_course.js`，报 `[存储] 网课库 TypeError: Cannot read properties of undefined (reading 'forEach')`。两版单独复跑该脚本均退出 0。因存在非稳定测试，本轮不能声称全量一次性全绿；未发现新增失败。
+- 未合并 main、未部署、未更改正式仓库名称。仍需确认本机未推送的教学开发版本、备份真实数据，以及继续个人真实教学验证。即使回归通过也不自动上线。
+
+以下保留 2026-12-14 及更早历史记录，不代表本轮新执行的结果。
+
 ## 仓库状态
 
 - **记录日期**：2026-12-14

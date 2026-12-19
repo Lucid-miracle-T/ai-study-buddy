@@ -24,7 +24,7 @@ node tests/test_teaching_engine.js
 全量测试依赖仅在本地测试环境安装（根目录不得生成 package.json 或 lockfile）：
 
 ```sh
-npm install jsdom@26.1.0 fake-indexeddb@6.2.2 playwright-core@1.51.1 --no-save --no-package-lock
+npm install jsdom@26.1.0 fake-indexeddb@6.2.2 playwright-core@1.56.1 --no-save --no-package-lock
 node tests/run_all.js
 ```
 

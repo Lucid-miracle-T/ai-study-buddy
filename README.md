@@ -287,7 +287,7 @@ node scripts/probe_scroll.mjs http://127.0.0.1:8899/index.html
 
 文件标识为 `app: "ai-study-buddy"`。当前 `formatVersion` 为 `2`，`dataSchemaVersion` 为 `3`。`backupId` 是每次导出的 UUID，`createdAt` 是 UTC 时间。`data.localStorage` 是白名单中的 `{key, value}` 数组，`data.bookChapters` 和 `data.videoCollections` 分别保存 `gxbook.ch` 和 `gxvid.vid` 的记录。记录保留 ID、集合顺序和内嵌图片数据。schema 3 还记录 `data.bookImages`（教材图档）。教材数按文件名去重，附件数按已保存的图片数据 URI 去重。群聊镜像与当前群日志相同时只计一次消息，两份原始记录都会保留。
 
-`coverage` 分别记录三类存储的读取结果。`complete` 表示完成读取，`partial` 表示只读到部分有效记录，`missing` 表示数据库或表缺失，`unreadable` 表示读取失败。`[]` 表示已完整检查且为空。对应的 `data` 字段缺失表示未获得可用数据，数量写为 `null`。`coverage.localStorage.unknownKeys` 保存未知 `gx.*` 键的脱敏名称。`integrity.dataHash` 是 `canonicalJson(data)` 的 UTF-8 SHA-256。`canonicalJson` 会递归按键排序，保留数组顺序，处理 `null`、布尔值、有限数字和字符串，并拒绝循环、BigInt、函数、undefined、Symbol、Infinity、NaN、Date、Blob 等值。`integrity.manifestHash` 是以下 manifest 的 UTF-8 SHA-256：应用标识、格式版本、数据版本、backupId、createdAt、coverage、counts、dataHash 和规范化算法标识。两个哈希都不包含 `integrity` 自身。校验使用浏览器 Web Crypto。导出模块会检查共享写入版本和每个标签页的进行中标记。预览读取期间或点击下载前发现变化时会废弃预览并且不生成文件。读取和下载仍然不构成跨 localStorage、gxbook.ch、gxvid.vid 的原子事务，其他标签页应避免在导出期间更新数据。
+`coverage` 记录各存储区域的读取结果（schema 3 共四类）。`complete` 表示完成读取，`partial` 表示只读到部分有效记录，`missing` 表示数据库或表缺失，`unreadable` 表示读取失败。`[]` 表示已完整检查且为空。对应的 `data` 字段缺失表示未获得可用数据，数量写为 `null`。`coverage.localStorage.unknownKeys` 保存未知 `gx.*` 键的脱敏名称。`integrity.dataHash` 是 `canonicalJson(data)` 的 UTF-8 SHA-256。`canonicalJson` 会递归按键排序，保留数组顺序，处理 `null`、布尔值、有限数字和字符串，并拒绝循环、BigInt、函数、undefined、Symbol、Infinity、NaN、Date、Blob 等值。`integrity.manifestHash` 是以下 manifest 的 UTF-8 SHA-256：应用标识、格式版本、数据版本、backupId、createdAt、coverage、counts、dataHash 和规范化算法标识。两个哈希都不包含 `integrity` 自身。校验使用浏览器 Web Crypto。导出模块会检查共享写入版本和每个标签页的进行中标记。预览读取期间或点击下载前发现变化时会废弃预览并且不生成文件。读取和下载仍然不构成跨 localStorage、gxbook.ch、gxbook.img、gxvid.vid 的原子事务，其他标签页应避免在导出期间更新数据。
 
 同步标记写入失败时，业务写入会失败关闭。revision 提交失败时，已完成的业务写入会留下 pending 标记，导出会失败关闭。超过 120 秒的 pending 仍按遗留同步状态处理，页面崩溃产生的遗留标记不会自动清除。旧版本页面没有这套标记，无法可靠追踪其写入，导出不会虚构已解决该限制。白名单审计测试位于 `tests/test_backup_whitelist_audit.js`，发现新的持久化键时会失败并指出缺失键。
 
@@ -295,7 +295,7 @@ node scripts/probe_scroll.mjs http://127.0.0.1:8899/index.html
 
 `backup-validator.js` 是纯数据模块。`validateBackup(input, options)` 接收 JSON 字符串或内存对象，返回来源格式、统一 `internal` 候选、coverage、重新计算的 counts、双哈希结果、凭证排除、错误和警告。模块不引用 `window`、localStorage、IndexedDB、网络或文件下载。
 
-V1 只做格式识别和诊断，当前版本明确提示不支持恢复。教材章节和网课合集字段保持缺失，验证结果会明确标记 `v1Format`，不会用空数组冒充已检查为空，也不再要求寻找历史 V1 文件或执行迁移。V2 完整恢复接受 `formatVersion: 2`、`dataSchemaVersion` 为 1、2 或 3、`recursive-key-sorted-json-v1`、dataHash、manifestHash、counts 和该 schema 要求的全部存储区域的完整 coverage（schema 3 包含教材图片）。重复键、重复 ID、非法引用、非法题图、超大附件、未知未来版本和不支持的数据类型都会阻止完整替换候选生成。验证器不会写入或修改任何原始对象。
+V1 在完整备份恢复入口只做格式识别和诊断，不能用于整包恢复；旧版独立恢复入口仍保留。教材章节和网课合集字段保持缺失，验证结果会明确标记 `v1Format`，不会用空数组冒充已检查为空，也不再要求寻找历史 V1 文件或执行迁移。V2 完整恢复接受 `formatVersion: 2`、`dataSchemaVersion` 为 1、2 或 3、`recursive-key-sorted-json-v1`、dataHash、manifestHash、counts 和该 schema 要求的全部存储区域的完整 coverage（schema 3 包含教材图片）。重复键、重复 ID、非法引用、非法题图、超大附件、未知未来版本和不支持的数据类型都会阻止完整替换候选生成。验证器不会写入或修改任何原始对象。
 
 原始 PDF/EPUB 和视频源文件没有持久化，附件保留的是浏览器已保存的图片版本。旧版 `gx.meth` 会先以稳定 ID `legacy-method-v1` 归档到 `gx.meth.archive`，归档写入并读回确认成功后才删除旧键。归档失败会保留旧键。旧版 `gx.msgs` 只有在新键写入并读回一致后才删除，写入失败会保留原键。导出排除已知凭证字段和自定义连接配置，保留服务商与模型偏好。发现疑似凭证时暂停下载。自由文本、图片和任意新字段中的隐私信息仍需自行检查。JSON 文件包含学习记录和图片，未加密。
 
