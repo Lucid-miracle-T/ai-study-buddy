@@ -1,4 +1,6 @@
-# ai-study-buddy · 无穷之境
+# StudyThread · 学脉
+
+> 开发中：原 AI Study Buddy（无穷之境）。仓库仍为 `ai-study-buddy`，本整改分支以 V2 阶段 9.2 为基线；默认 `main` 和下列历史在线入口不代表本分支的功能或部署状态。
 
 一个**纯前端、零后端**的 AI 陪学站。把教材丢进去，选一位伙伴，它会按你选的"这一轮干什么"带你学——而不是一上来就把答案讲给你听。
 
@@ -38,7 +40,7 @@
 | **书架管理** | 设置页列出书架上的每本书和各自的册数 / 对话条数 / 闪卡张数 / 掌握节数：**清空记录**只把对话、闪卡、掌握进度归零（正文和勾选留着，随时重新开课），**移出书架**连正文一起移除（书城里的书之后还能再加回来） |
 | **操作习惯** | 设置页可改：发送方式（Ctrl+Enter / Enter）、**伙伴一次问几个问题**（一次一问 / 一次 2–3 问）、**伙伴的动作与神态描写**（关闭 / 自然 / 丰富）、对话字号（标准 / 大 / 特大）、符号面板是否默认展开 |
 | **PWA** | 可"添加到主屏幕"，全屏无地址栏；移动端已适配 |
-| **数据备份** | 设置 → 数据可选择「导出完整本地数据」，预览后下载含教材、学习记录、网课合集、学习档案、学习证据和复习项的 JSON。当前只提供导出与校验，完整恢复尚未实现；旧版「导出学习记录」及其恢复入口仍可使用 |
+| **数据备份** | 设置 → 数据可选择「导出完整本地数据」，预览后下载含教材、学习记录、网课合集、学习档案、学习证据和复习项的 JSON。支持校验后整包替换恢复（formatVersion 2，schema 1/2/3）；不合并，旧版「导出学习记录」及其恢复入口仍可使用 |
 
 **五个教学模式**：讲解（默认）／陪练出题（只出题不提示，答完才判）／批改我的解答（按阅卷标准给分 + 逐条标硬伤）／考试视角（题型、分值、得分点、失分点）／工程接口（接到专业课，带单位的真实算例）。
 
@@ -281,9 +283,9 @@ node scripts/probe_scroll.mjs http://127.0.0.1:8899/index.html
 
 ## 完整本地数据导出
 
-在「设置 → 数据 → 导出完整本地数据」查看预览，再下载 UTF-8 JSON。导出读取当前浏览器、当前站点 origin 中的数据，包含 Lite 界面隐藏但仍保存在本地的记录。文件不依赖站点域名或部署路径。当前恢复入口会识别 V1 和旧版文件，但明确提示不支持恢复。
+在「设置 → 数据 → 导出完整本地数据」查看预览，再下载 UTF-8 JSON。导出读取当前浏览器、当前站点 origin 中的数据，包含 Lite 界面隐藏但仍保存在本地的记录。文件不依赖站点域名或部署路径。「恢复完整备份」仅接受可整包恢复的 V2 文件；V1 或损坏、不完整的备份不能走此入口。旧版恢复入口独立保留。
 
-文件标识为 `app: "ai-study-buddy"`。当前 `formatVersion` 为 `2`，`dataSchemaVersion` 仍为 `1`。`backupId` 是每次导出的 UUID，`createdAt` 是 UTC 时间。`data.localStorage` 是白名单中的 `{key, value}` 数组，`data.bookChapters` 和 `data.videoCollections` 分别保存 `gxbook.ch` 和 `gxvid.vid` 的记录。记录保留 ID、集合顺序和内嵌图片数据。教材数按文件名去重，附件数按已保存的图片数据 URI 去重。群聊镜像与当前群日志相同时只计一次消息，两份原始记录都会保留。
+文件标识为 `app: "ai-study-buddy"`。当前 `formatVersion` 为 `2`，`dataSchemaVersion` 为 `3`。`backupId` 是每次导出的 UUID，`createdAt` 是 UTC 时间。`data.localStorage` 是白名单中的 `{key, value}` 数组，`data.bookChapters` 和 `data.videoCollections` 分别保存 `gxbook.ch` 和 `gxvid.vid` 的记录。记录保留 ID、集合顺序和内嵌图片数据。schema 3 还记录 `data.bookImages`（教材图档）。教材数按文件名去重，附件数按已保存的图片数据 URI 去重。群聊镜像与当前群日志相同时只计一次消息，两份原始记录都会保留。
 
 `coverage` 分别记录三类存储的读取结果。`complete` 表示完成读取，`partial` 表示只读到部分有效记录，`missing` 表示数据库或表缺失，`unreadable` 表示读取失败。`[]` 表示已完整检查且为空。对应的 `data` 字段缺失表示未获得可用数据，数量写为 `null`。`coverage.localStorage.unknownKeys` 保存未知 `gx.*` 键的脱敏名称。`integrity.dataHash` 是 `canonicalJson(data)` 的 UTF-8 SHA-256。`canonicalJson` 会递归按键排序，保留数组顺序，处理 `null`、布尔值、有限数字和字符串，并拒绝循环、BigInt、函数、undefined、Symbol、Infinity、NaN、Date、Blob 等值。`integrity.manifestHash` 是以下 manifest 的 UTF-8 SHA-256：应用标识、格式版本、数据版本、backupId、createdAt、coverage、counts、dataHash 和规范化算法标识。两个哈希都不包含 `integrity` 自身。校验使用浏览器 Web Crypto。导出模块会检查共享写入版本和每个标签页的进行中标记。预览读取期间或点击下载前发现变化时会废弃预览并且不生成文件。读取和下载仍然不构成跨 localStorage、gxbook.ch、gxvid.vid 的原子事务，其他标签页应避免在导出期间更新数据。
 
@@ -293,9 +295,15 @@ node scripts/probe_scroll.mjs http://127.0.0.1:8899/index.html
 
 `backup-validator.js` 是纯数据模块。`validateBackup(input, options)` 接收 JSON 字符串或内存对象，返回来源格式、统一 `internal` 候选、coverage、重新计算的 counts、双哈希结果、凭证排除、错误和警告。模块不引用 `window`、localStorage、IndexedDB、网络或文件下载。
 
-V1 只做格式识别和诊断，当前版本明确提示不支持恢复。教材章节和网课合集字段保持缺失，验证结果会明确标记 `v1Format`，不会用空数组冒充已检查为空，也不再要求寻找历史 V1 文件或执行迁移。V2 要求 `formatVersion: 2`、`dataSchemaVersion: 1`、`recursive-key-sorted-json-v1`、dataHash、manifestHash、counts 和三个存储区域的完整 coverage。重复键、重复 ID、非法引用、非法题图、超大附件、未知未来版本和不支持的数据类型都会阻止完整替换候选生成。验证器不会写入或修改任何原始对象。
+V1 只做格式识别和诊断，当前版本明确提示不支持恢复。教材章节和网课合集字段保持缺失，验证结果会明确标记 `v1Format`，不会用空数组冒充已检查为空，也不再要求寻找历史 V1 文件或执行迁移。V2 完整恢复接受 `formatVersion: 2`、`dataSchemaVersion` 为 1、2 或 3、`recursive-key-sorted-json-v1`、dataHash、manifestHash、counts 和该 schema 要求的全部存储区域的完整 coverage（schema 3 包含教材图片）。重复键、重复 ID、非法引用、非法题图、超大附件、未知未来版本和不支持的数据类型都会阻止完整替换候选生成。验证器不会写入或修改任何原始对象。
 
 原始 PDF/EPUB 和视频源文件没有持久化，附件保留的是浏览器已保存的图片版本。旧版 `gx.meth` 会先以稳定 ID `legacy-method-v1` 归档到 `gx.meth.archive`，归档写入并读回确认成功后才删除旧键。归档失败会保留旧键。旧版 `gx.msgs` 只有在新键写入并读回一致后才删除，写入失败会保留原键。导出排除已知凭证字段和自定义连接配置，保留服务商与模型偏好。发现疑似凭证时暂停下载。自由文本、图片和任意新字段中的隐私信息仍需自行检查。JSON 文件包含学习记录和图片，未加密。
+
+## 完整恢复与开发协作
+
+恢复前保存并确认写前备份，按提示关闭其他标签页。完整恢复是整包替换而非合并；schema 1/2 不覆盖已有教材图片，本机 API key、连接地址及未知键保持现状；服务商与模型偏好依备份恢复。遇到中断时按恢复闸门指引重试或使用写前备份回滚。详情见 [数据安全](docs/architecture/DATA_SAFETY.md)。
+
+开发工具与静态站分离：`npm ci --prefix tools/typecheck` 后执行 `npm --prefix tools/typecheck run typecheck`，只检查教学协议及其类型测试，不生成 JS。详见 [贡献指南](CONTRIBUTING.md) 和 [协作规范](AGENTS.md)。
 
 ## License
 
