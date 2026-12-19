@@ -1,71 +1,94 @@
 /* AI Study Buddy. Pure data contracts for the V2 teaching turn.
    See LICENSE for terms. */
+/** @typedef {import('./src/core/tutor-protocol.types').TutorTurnRequest} TutorTurnRequest */
+/** @typedef {import('./src/core/tutor-protocol.types').QuestionSpec} QuestionSpec */
+/** @typedef {import('./src/core/tutor-protocol.types').EvidenceDraft} EvidenceDraft */
+/** @typedef {import('./src/core/tutor-protocol.types').TutorStreamEvent} TutorStreamEvent */
+/** @typedef {import('./src/core/tutor-protocol.types').TutorMessage} TutorMessage */
 (function (root, factory) {
   'use strict';
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
-  root.TutorProtocol = api;
+  /** @type {{TutorProtocol?: typeof api}} */ (root).TutorProtocol = api;
 })(typeof globalThis === 'object' ? globalThis : this, function () {
   'use strict';
 
   const PROTOCOL_VERSION = 'tutor-protocol-v1';
-  const ACTIONS = Object.freeze(['diagnose', 'explain', 'check', 'repair', 'review', 'needs_clarification', 'completed']);
-  const RESULTS = Object.freeze(['correct', 'incorrect', 'partial', 'unknown', 'ungraded']);
-  const ERROR_TYPES = Object.freeze(['conceptual', 'procedural', 'computational', 'reading', 'careless', 'none']);
-  const QUESTION_TYPES = Object.freeze(['mcq', 'numeric', 'symbolic', 'free_response']);
-  const VERIFIED_BY = Object.freeze(['deterministic', 'model', 'none']);
-  const STREAM_EVENTS = Object.freeze(['start', 'text_delta', 'tool_call', 'usage', 'done', 'error']);
-  const EVIDENCE_SOURCES = Object.freeze(['diagnostic', 'practice', 'review', 'exam']);
+  const ACTIONS = Object.freeze(/** @type {const} */ (['diagnose', 'explain', 'check', 'repair', 'review', 'needs_clarification', 'completed']));
+  const RESULTS = Object.freeze(/** @type {const} */ (['correct', 'incorrect', 'partial', 'unknown', 'ungraded']));
+  const ERROR_TYPES = Object.freeze(/** @type {const} */ (['conceptual', 'procedural', 'computational', 'reading', 'careless', 'none']));
+  const QUESTION_TYPES = Object.freeze(/** @type {const} */ (['mcq', 'numeric', 'symbolic', 'free_response']));
+  const VERIFIED_BY = Object.freeze(/** @type {const} */ (['deterministic', 'model', 'none']));
+  const STREAM_EVENTS = Object.freeze(/** @type {const} */ (['start', 'text_delta', 'tool_call', 'usage', 'done', 'error']));
+  const EVIDENCE_SOURCES = Object.freeze(/** @type {const} */ (['diagnostic', 'practice', 'review', 'exam']));
 
+  /** @param {string} code @param {string} message */
   function fail(code, message) {
-    const e = new Error(message);
+    const e = /** @type {Error & {code?: string}} */ (new Error(message));
     e.code = code;
     return e;
   }
+  /** @param {unknown} value @param {string} name */
   function obj(value, name) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw fail('invalid_' + name, name + ' 必须是对象');
-    return value;
+    // Only an object is established here, not a validated protocol shape.
+    return /** @type {Record<string, unknown>} */ (value);
   }
+  /** @param {unknown} value @param {string} name */
   function str(value, name) {
     if (typeof value !== 'string' || !value.trim()) throw fail('invalid_' + name, name + ' 必须是非空字符串');
     return value;
   }
+  /** @param {unknown} value @param {string} name */
   function optStr(value, name) {
     if (value === undefined || value === null || value === '') return '';
     return str(value, name);
   }
+  /** @param {unknown} value @param {string} name @param {number} [min] @param {number} [max] */
   function num(value, name, min, max) {
     if (typeof value !== 'number' || !Number.isFinite(value)) throw fail('invalid_' + name, name + ' 必须是数字');
     if (min !== undefined && value < min) throw fail('invalid_' + name, name + ' 太小');
     if (max !== undefined && value > max) throw fail('invalid_' + name, name + ' 太大');
     return value;
   }
+  /** @param {unknown} value @param {string} name */
   function bool(value, name) {
     if (typeof value !== 'boolean') throw fail('invalid_' + name, name + ' 必须是布尔值');
     return value;
   }
+  /**
+   * @template {string} T
+   * @param {unknown} value
+   * @param {readonly T[]} allowed
+   * @param {string} name
+   * @returns {T}
+   */
   function oneOf(value, allowed, name) {
-    if (allowed.indexOf(value) < 0) throw fail('invalid_' + name, name + ' 只能是 ' + allowed.join(' / '));
-    return value;
+    if (/** @type {readonly unknown[]} */ (allowed).indexOf(value) < 0) throw fail('invalid_' + name, name + ' 只能是 ' + allowed.join(' / '));
+    // Membership in the literal enum has been checked above.
+    return /** @type {T} */ (value);
   }
+  /** @param {unknown} value @param {string} name @returns {string[]} */
   function arrStr(value, name) {
     if (value === undefined) return [];
     if (!Array.isArray(value) || value.some(v => typeof v !== 'string' || !v.trim())) {
       throw fail('invalid_' + name, name + ' 必须是非空字符串数组');
     }
-    return value.slice();
+    return /** @type {string[]} */ (value.slice());
   }
+  /** @param {unknown} value @returns {TutorMessage[]} */
   function messages(value) {
     if (!Array.isArray(value) || value.length === 0) throw fail('invalid_messages', 'messages 不能为空');
     return value.map(function (m) {
-      obj(m, 'message');
+      const message = obj(m, 'message');
       return Object.freeze({
-        role: oneOf(m.role, ['system', 'user', 'assistant', 'tool'], 'role'),
-        content: str(m.content, 'content')
+        role: oneOf(message.role, ['system', 'user', 'assistant', 'tool'], 'role'),
+        content: str(message.content, 'content')
       });
     });
   }
 
+  /** @param {unknown} input @returns {TutorTurnRequest} */
   function validateTutorTurnRequest(input) {
     const o = obj(input, 'TutorTurnRequest');
     if (o.protocolVersion !== PROTOCOL_VERSION) {
@@ -86,6 +109,7 @@
     });
   }
 
+  /** @param {unknown} input @returns {QuestionSpec} */
   function validateQuestionSpec(input) {
     const o = obj(input, 'QuestionSpec');
     const type = oneOf(o.type, QUESTION_TYPES, 'type');
@@ -105,6 +129,7 @@
     });
   }
 
+  /** @param {unknown} input @returns {EvidenceDraft} */
   function validateEvidenceDraft(input) {
     const o = obj(input, 'EvidenceDraft');
     const hints = o.hintsUsed === undefined ? 0 : o.hintsUsed;
@@ -135,21 +160,28 @@
     });
   }
 
+  /** @param {unknown} input @returns {TutorStreamEvent} */
   function validateTutorStreamEvent(input) {
     const o = obj(input, 'TutorStreamEvent');
     const type = oneOf(o.type, STREAM_EVENTS, 'type');
-    const out = { type: type };
-    if (type === 'text_delta') out.text = str(o.text, 'text');
-    if (type === 'tool_call') {
-      out.name = str(o.name, 'name');
-      out.args = Object.freeze(obj(o.args === undefined ? {} : o.args, 'args'));
+    switch (type) {
+      case 'text_delta':
+        return Object.freeze({ type: type, text: str(o.text, 'text') });
+      case 'tool_call':
+        return Object.freeze({
+          type: type,
+          name: str(o.name, 'name'),
+          args: Object.freeze(obj(o.args === undefined ? {} : o.args, 'args'))
+        });
+      case 'usage':
+        return Object.freeze({ type: type, usage: Object.freeze(obj(o.usage, 'usage')) });
+      case 'error':
+        return Object.freeze({ type: type, code: optStr(o.code, 'code'), message: str(o.message, 'message') });
+      case 'start':
+        return Object.freeze({ type: type });
+      case 'done':
+        return Object.freeze({ type: type });
     }
-    if (type === 'usage') out.usage = Object.freeze(obj(o.usage, 'usage'));
-    if (type === 'error') {
-      out.code = optStr(o.code, 'code');
-      out.message = str(o.message, 'message');
-    }
-    return Object.freeze(out);
   }
 
   return Object.freeze({

@@ -120,4 +120,46 @@ test('TutorStreamEvent 各类型', () => {
   assert.throws(() => P.validateTutorStreamEvent({ type: 'nope' }), /type/);
 });
 
+test('校验失败保留错误码', () => {
+  assert.throws(() => P.validateTutorTurnRequest(null), { code: 'invalid_TutorTurnRequest' });
+  assert.throws(() => P.validateTutorTurnRequest(turn({ turnId: undefined })), { code: 'invalid_turnId' });
+  assert.throws(() => P.validateTutorTurnRequest(turn({ protocolVersion: 'v0' })), { code: 'unsupported_version' });
+  assert.throws(() => P.validateQuestionSpec(question({ difficulty: '2' })), { code: 'invalid_difficulty' });
+  assert.throws(() => P.validateTutorStreamEvent({ type: 'error' }), { code: 'invalid_message' });
+});
+
+test('归一化默认值与冻结', () => {
+  const e = P.validateEvidenceDraft(evidence({ hintsUsed: [{ hint: 'sample' }] }));
+  assert.equal(e.responseTimeMs, null);
+  assert.equal(e.modelAssessment, null);
+  assert.ok(Object.isFrozen(e.hintsUsed));
+  assert.equal(P.validateQuestionSpec(question({ difficulty: 1.5 })).difficulty, 1.5);
+  const normalized = P.validateTutorTurnRequest(turn());
+  assert.ok(Object.isFrozen(normalized.messages[0]));
+  assert.ok(Object.isFrozen(normalized.contextRefs));
+});
+
+test('流事件仅保留当前类型字段', () => {
+  assert.deepStrictEqual(P.validateTutorStreamEvent({ type: 'done', text: 'ignored' }), { type: 'done' });
+  assert.deepStrictEqual(P.validateTutorStreamEvent({ type: 'error', message: 'bad', text: 'ignored' }), { type: 'error', code: '', message: 'bad' });
+  assert.deepStrictEqual(P.validateTutorStreamEvent({ type: 'tool_call', name: 'quiz' }), { type: 'tool_call', name: 'quiz', args: {} });
+});
+
+test('浏览器全局与 CommonJS 合同一致', () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const context = vm.createContext({});
+  vm.runInContext(fs.readFileSync(require.resolve('../tutor-protocol.js'), 'utf8'), context);
+  const browser = context.TutorProtocol;
+  assert.deepStrictEqual(Object.keys(browser), Object.keys(P));
+  for (const [fn, input] of [
+    ['validateTutorTurnRequest', turn()],
+    ['validateQuestionSpec', question()],
+    ['validateEvidenceDraft', evidence()],
+    ['validateTutorStreamEvent', { type: 'error', message: 'sample' }]
+  ]) {
+    assert.equal(JSON.stringify(browser[fn](input)), JSON.stringify(P[fn](input)));
+  }
+});
+
 console.log('tutor protocol tests passed');

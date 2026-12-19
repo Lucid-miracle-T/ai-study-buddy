@@ -1,0 +1,7 @@
+{
+  "name": "studythread-typecheck",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": { "typecheck": "tsc -p tsconfig.json" },
+  "devDependencies": { "typescript": "5.9.3" }
+}

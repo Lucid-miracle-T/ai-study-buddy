@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": true,
+    "target": "ES2020",
+    "module": "CommonJS"
+  },
+  "include": [
+    "../../src/core/tutor-protocol.types.ts",
+    "../../tutor-protocol.js",
+    "../../tests/types/tutor-protocol.types.test.ts"
+  ]
+}
